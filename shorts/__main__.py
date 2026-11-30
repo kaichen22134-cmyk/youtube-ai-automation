@@ -20,6 +20,8 @@ from .media import render
 
 
 TRIAL_DAYS = 30
+DAILY_UPLOAD_LIMIT = 2
+TAIPEI = ZoneInfo("Asia/Taipei")
 
 
 def write_json(path, data, *, compact=False):
@@ -33,8 +35,52 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def today():
-    return datetime.now(ZoneInfo("Asia/Taipei")).date()
+def today(now=None):
+    return (datetime.now(TAIPEI) if now is None else now.astimezone(TAIPEI)).date()
+
+
+def daily_upload_status(state, day):
+    start = date.fromisoformat(state["start"])
+    end = start + timedelta(days=TRIAL_DAYS)
+    entries = [entry for entry in state["uploads"].values() if entry["day"] == day.isoformat()]
+    uploaded = sum("video_id" in entry for entry in entries)
+    next_day = day + timedelta(days=1)
+    if day >= end or state.get("closed"):
+        reason, next_day = "trial_ended", None
+    elif day < start:
+        reason, next_day = "trial_not_started", start
+    elif len(entries) >= DAILY_UPLOAD_LIMIT:
+        reason = "daily_limit_reached"
+    elif entries:
+        reason = "daily_batch_already_reserved"
+    else:
+        reason, next_day = "eligible", day
+    if next_day is not None and next_day >= end:
+        next_day = None
+    return reason, uploaded, len(entries), next_day
+
+
+def upload_status_line(state, day, *, batch_size=None):
+    reason, uploaded, used, next_day = daily_upload_status(state, day)
+    if batch_size and reason in {"daily_limit_reached", "daily_batch_already_reserved"}:
+        reason = "batch_reserved"
+    elif batch_size == 0 and reason == "eligible":
+        reason, next_day = "no_eligible_lessons", None
+    descriptions = {
+        "trial_ended": "30 天試營運已結束",
+        "trial_not_started": "試營運尚未開始",
+        "daily_limit_reached": "今日兩部名額已占滿",
+        "daily_batch_already_reserved": "今日已有批次，可能仍在等候核對",
+        "batch_reserved": "本次已保留上傳批次",
+        "no_eligible_lessons": "目前沒有未用過的合格教案",
+        "eligible": "可建立今日批次",
+    }
+    available = DAILY_UPLOAD_LIMIT if reason == "eligible" else 0
+    next_time = ("無" if next_day is None else
+                 "現在（手動執行）" if next_day == day else f"{next_day} 00:00")
+    return (f"台北日期（UTC+8） {day}｜原因 {descriptions[reason]} [{reason}]｜今日已確認上傳 {uploaded} 部｜"
+            f"已占名額 {used}/{DAILY_UPLOAD_LIMIT}（待上傳或核對 {used - uploaded} 部）｜"
+            f"剩餘可用名額 {available}｜下次可上傳（台北時間） {next_time}")
 
 
 def observe_growth(evidence, previous):
@@ -108,7 +154,7 @@ def select_lessons(ranking, uploads):
             if lesson["id"] not in uploads:
                 lessons.append(lesson)
                 break
-        if len(lessons) == 2:
+        if len(lessons) == DAILY_UPLOAD_LIMIT:
             return lessons
     return lessons
 
@@ -186,13 +232,11 @@ def prepare(state_path, output, run_id, initialize):
     state["metrics"][day.isoformat()] = previous
     cutoff = (day - timedelta(days=29)).isoformat()
     state["metrics"] = {stamp: values for stamp, values in state["metrics"].items() if stamp >= cutoff}
-    elapsed = (day - date.fromisoformat(state["start"])).days
+    reason, _, _, _ = daily_upload_status(state, day)
     batch = []
-    if elapsed >= TRIAL_DAYS:
+    if reason == "trial_ended":
         state["closed"] = True
-    if 0 <= elapsed < TRIAL_DAYS and not any(
-        entry["day"] == day.isoformat() for entry in state["uploads"].values()
-    ):
+    if reason == "eligible":
         evidence = youtube.discover(TOPICS, key)
         baseline_path = state_path.with_name("candidates.json")
         prior = read_json(baseline_path) if baseline_path.exists() else {}
@@ -213,8 +257,9 @@ def prepare(state_path, output, run_id, initialize):
             batch.append(lesson["id"])
     state["batch"] = {"run": run_id, "lessons": batch}
     write_json(state_path, state, compact=True)
-    report(state, output)
-    logging.info("Reserved %d upload(s) for this run", len(batch))
+    report(state, output, day=day, batch_size=len(batch))
+    logging.info("Reserved %d upload(s) for this run. %s", len(batch),
+                 upload_status_line(state, day, batch_size=len(batch)))
 
 
 def upload(state_path, output, run_id):
@@ -225,6 +270,7 @@ def upload(state_path, output, run_id):
         raise ValueError("Current run does not own the prepared batch")
     lessons = state["batch"]["lessons"]
     if not lessons:
+        logging.info("No transfers: this run has no reserved videos")
         return
     token = youtube.credentials()
     channel, _ = youtube.own_channel(token)
@@ -241,21 +287,32 @@ def upload(state_path, output, run_id):
         lesson = read_json(folder / "metadata.json")
         if lesson["id"] != lesson_id:
             raise ValueError("Prepared metadata does not match")
+        day = today()
+        reason, _, used, _ = daily_upload_status(state, day)
+        if entry["day"] != day.isoformat() or reason in {"trial_ended", "trial_not_started"}:
+            logging.warning("Skipped transfer: reservation is outside its Taipei upload date. %s",
+                            upload_status_line(state, day))
+            report(state, output, day=day)
+            return
+        if used > DAILY_UPLOAD_LIMIT:
+            raise ValueError("Trial ledger exceeds the daily upload limit")
         entry["status"] = "uncertain"
         write_json(state_path, state, compact=True)
         logging.info("Uploading %s as private", lesson_id)
         try:
             video_id = youtube.upload_private(video, lesson, token)
         except youtube.APIError:
-            report(state, output)
+            report(state, output, day=day)
             raise
         entry.update(status="uploaded", video_id=video_id)
         write_json(state_path, state, compact=True)
-        report(state, output)
+        report(state, output, day=day)
+        logging.info("Private transfer confirmed. %s", upload_status_line(state, day))
 
 
-def report(state, output):
-    elapsed = max(0, (today() - date.fromisoformat(state["start"])).days + 1)
+def report(state, output, *, day=None, batch_size=None):
+    day = day or today()
+    elapsed = max(0, (day - date.fromisoformat(state["start"])).days + 1)
     entries = state["uploads"]
     active_days = {row["day"] for row in entries.values()}
     labels = {"viewCount": "觀看", "likeCount": "按讚", "commentCount": "留言",
@@ -272,6 +329,7 @@ def report(state, output):
     lines = [
         "# 30 天試營運報告", "",
         f"- 起始日（台北時間） {state['start']}",
+        f"- {upload_status_line(state, day, batch_size=batch_size)}",
         f"- 目前進度 {min(elapsed, TRIAL_DAYS)} / {TRIAL_DAYS} 天",
         f"- 已取得私人上傳影片 ID {sum('video_id' in row for row in entries.values())} 部",
         f"- 保留或待核對 {sum('video_id' not in row for row in entries.values())} 部",
