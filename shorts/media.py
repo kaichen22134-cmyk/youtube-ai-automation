@@ -1,6 +1,7 @@
 """Generate original graphics, timed captions, and offline English narration."""
 
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -73,6 +74,8 @@ def render(lesson, destination):
         run(*ffmpeg, "-i", raw, "-af", f"atempo={pace},apad=pad_dur={pause}", "-ar", "48000",
             wav, cwd=destination)
         end = offset + float(probe(destination / wav)["format"]["duration"])
+        if not math.isfinite(end) or end <= offset:
+            raise ValueError(f"Narration cue {index} has no positive duration")
         captions.append((offset, end, "\n".join(textwrap.wrap(line, width=28))))
         audio_inputs.append(f"file '{wav}'")
         offset = end
@@ -106,7 +109,7 @@ def render(lesson, destination):
                     current = index / 24
                     scene = sum(end / tempo <= current for _, end, _ in captions[:-1])
                     start, end, _ = captions[scene]
-                    progress = min(1, (current * tempo - start) / (end - start))
+                    progress = (current * tempo - start) / (end - start)
                     process.stdin.write(frame(lesson, scene, progress, current / duration))
                 process.stdin.close()
             except BrokenPipeError:

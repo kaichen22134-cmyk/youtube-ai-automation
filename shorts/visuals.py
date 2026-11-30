@@ -61,6 +61,8 @@ def diagram(draw, topic, method, scene, p, accent, muted):
 
 
 def frame(lesson, scene, progress, position):
+    progress = max(0.0, min(1.0, progress))
+    position = max(0.0, min(1.0, position))
     background, accent, muted = PALETTES[lesson["topic"]]
     image = Image.new("RGB", SIZE, background)
     draw = ImageDraw.Draw(image)
@@ -77,11 +79,19 @@ def frame(lesson, scene, progress, position):
                   fill="#f6f6ef", anchor="mt")
     diagram(draw, lesson["topic"], lesson["method_index"], scene, progress, accent, muted)
     draw.rounded_rectangle((44, 393, 316, 399), 3, fill=muted)
-    draw.rounded_rectangle((44, 393, 44 + 272 * position, 399), 3, fill=accent)
+    filled = round(272 * position)
+    if filled:
+        bounds = (44, 393, 44 + filled, 399)
+        # Pillow 10.2 can invert its inner fill when the corners would overlap.
+        if filled < 2 * (3 + 1):
+            draw.rectangle(bounds, fill=accent)
+        else:
+            draw.rounded_rectangle(bounds, 3, fill=accent)
     # The colored wipe covers only the diagram, so captions stay legible.
     if scene and progress < 0.08:
-        width = 284 * (1 - progress / 0.08)
-        draw.rectangle((38, 226, 38 + width, 380), fill=accent)
+        width = round(284 * (1 - progress / 0.08))
+        if width:
+            draw.rectangle((38, 226, 38 + width, 380), fill=accent)
     if scene == 0:
         pulse = 2 + 2 * math.sin(progress * math.tau)
         draw.line((115, 215, 245, 215), fill=accent, width=round(pulse) + 1)
