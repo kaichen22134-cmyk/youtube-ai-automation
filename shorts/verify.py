@@ -21,9 +21,11 @@ def verify(path):
     if streams.get("subtitle", {}).get("codec_name") != "mov_text":
         raise ValueError("Expected a selectable MP4 subtitle track")
     captions = run("ffmpeg", "-v", "error", "-i", str(path), "-map", "0:s:0", "-f", "srt", "-")
-    cues = re.findall(r"^\d\d:\d\d:\d\d,\d{3} --> ", captions, re.MULTILINE)
+    cues = re.findall(r"^\d{2}:\d{2}:\d{2},\d{3} --> (\d{2}:\d{2}:\d{2},\d{3})", captions, re.MULTILINE)
     if len(cues) != 4:
         raise ValueError(f"Expected four timed captions, found {len(cues)}")
+    if cues[0] > "00:00:03,000":
+        raise ValueError(f"Hook exceeds three seconds: {cues[0]}")
     run("ffmpeg", "-v", "error", "-xerror", "-i", str(path), "-map", "0:v", "-map", "0:a", "-f", "null", "-")
     audio = run("ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0",
                 "-af", "silencedetect=n=-40dB:d=0.1,ametadata=mode=print:file=-", "-f", "null", "-")

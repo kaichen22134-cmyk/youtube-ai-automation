@@ -1,6 +1,10 @@
 name: YouTube Shorts trial
 
 on:
+  # Dormant: activate only after approval by uncommenting these two lines
+  # and setting the repository variable SHORTS_SCHEDULE_ENABLED=true.
+  # schedule:
+  #   - cron: '17 1 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -27,13 +31,18 @@ concurrency:
 
 jobs:
   shorts:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && vars.SHORTS_SCHEDULE_ENABLED == 'true' &&
+      vars.SHORTS_EMERGENCY_STOP != 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-      MODE: ${{ inputs.mode }}
-      CONFIRM_PRIVATE: ${{ inputs.confirm_private }}
-      INITIALIZE_TRIAL: ${{ inputs.initialize_trial }}
+      MODE: ${{ github.event_name == 'schedule' && 'trial' || inputs.mode }}
+      CONFIRM_PRIVATE: ${{ github.event_name == 'schedule' || inputs.confirm_private }}
+      INITIALIZE_TRIAL: ${{ github.event_name == 'workflow_dispatch' && inputs.initialize_trial }}
+      SHORTS_EMERGENCY_STOP: ${{ vars.SHORTS_EMERGENCY_STOP }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -41,6 +50,10 @@ jobs:
           persist-credentials: false
       - name: Check mode
         run: |
+          if [[ "$MODE" == trial && "$SHORTS_EMERGENCY_STOP" == true ]]; then
+            echo "Private uploads have been paused."
+            exit 1
+          fi
           if [[ "$MODE" == trial && "$CONFIRM_PRIVATE" != true ]]; then
             echo "Private upload needs explicit confirmation."
             exit 1
@@ -50,49 +63,75 @@ jobs:
             exit 1
           fi
       - name: Restore trial state
+        id: restore
         if: env.MODE == 'trial'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          artifact_id=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" |
-            jq -r --arg branch "$DEFAULT_BRANCH" --argjson repo "$GITHUB_REPOSITORY_ID" '
+          index="$RUNNER_TEMP/shorts-artifacts.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" > "$index"
+          artifact_id=$(jq -r --arg branch "$DEFAULT_BRANCH" --argjson repo "$GITHUB_REPOSITORY_ID" '
               [.[].artifacts[] |
                 select(.workflow_run.head_branch == $branch and .workflow_run.head_repository_id == $repo)
                 | .workflow_run.id as $run
                 | select(.name | test("^shorts-state-\($run)-[0-9]+-(checkpoint|final)$"))]
-              | max_by([.created_at, .id]) | .id // empty')
+              | max_by([.created_at, .id]) | .id // empty' "$index")
           if [[ -n "$artifact_id" ]]; then
             mkdir -p state
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/shorts-state.zip"
             unzip -p "$RUNNER_TEMP/shorts-state.zip" trial.json > state/trial.json
             test -s state/trial.json
             test "$(wc -c < state/trial.json)" -le 262144
+            if [[ "$GITHUB_EVENT_NAME" == schedule ]] && jq -e '.closed == true' state/trial.json > /dev/null; then
+              echo "closed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            trend_id=$(jq -r --arg branch "$DEFAULT_BRANCH" --argjson repo "$GITHUB_REPOSITORY_ID" '
+              [.[].artifacts[] |
+                select(.expired == false and .workflow_run.head_branch == $branch and .workflow_run.head_repository_id == $repo)
+                | .workflow_run.id as $run
+                | select(.name | test("^shorts-trend-\($run)-[0-9]+$"))]
+              | max_by([.created_at, .id]) | .id // empty' "$index")
+            if [[ -n "$trend_id" ]]; then
+              if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$trend_id/zip" > "$RUNNER_TEMP/shorts-trend.zip" &&
+                unzip -p "$RUNNER_TEMP/shorts-trend.zip" candidates.json > "$RUNNER_TEMP/shorts-candidates.json" &&
+                [[ "$(wc -c < "$RUNNER_TEMP/shorts-candidates.json")" -le 16384 ]] &&
+                jq -e 'type == "object" and (.at | type == "string") and (.views | type == "object")' \
+                  "$RUNNER_TEMP/shorts-candidates.json" > /dev/null; then
+                mv "$RUNNER_TEMP/shorts-candidates.json" state/candidates.json
+              else
+                echo "::warning::Candidate baseline unavailable; using publication-age estimates."
+              fi
+            fi
           elif [[ "$INITIALIZE_TRIAL" != true ]]; then
             echo "Saved trial state is missing. Restore a verified copy or explicitly initialize a new trial."
             exit 1
           fi
       - name: Install media tools
+        if: steps.restore.outputs.closed != 'true'
         run: |
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg fonts-dejavu-core python3-pil
       - name: Run unit tests
-        run: python3 -m unittest discover -s tests -v
+        if: steps.restore.outputs.closed != 'true'
+        run: /usr/bin/python3 -m unittest discover -s tests -v
       - name: Generate offline test video
         if: env.MODE == 'demo'
         run: |
-          python3 -m shorts demo
-          python3 -m shorts.verify output/focus-01/short.mp4
+          /usr/bin/python3 -m shorts demo
+          for video in output/*/short.mp4; do /usr/bin/python3 -m shorts.verify "$video"; done
       - name: Search with YouTube Data API and simulate uploads
         if: env.MODE == 'research'
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: |
-          python3 -m shorts research
-          for video in output/*/short.mp4; do python3 -m shorts.verify "$video"; done
+          /usr/bin/python3 -m shorts research
+          for video in output/*/short.mp4; do /usr/bin/python3 -m shorts.verify "$video"; done
       - name: Prepare videos and reserve upload IDs
-        if: env.MODE == 'trial'
+        if: env.MODE == 'trial' && steps.restore.outputs.closed != 'true'
         id: prepare
         env:
+          SHORTS_ANALYTICS_ENABLED: ${{ github.event.repository.private && vars.SHORTS_ANALYTICS_ENABLED == 'true' }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
@@ -100,10 +139,15 @@ jobs:
         run: |
           args=()
           if [[ "$INITIALIZE_TRIAL" == true ]]; then args+=(--initialize); fi
-          python3 -m shorts prepare --run-id "$RUN_ID" "${args[@]}"
+          previous=""
+          if [[ -f state/candidates.json ]]; then previous=$(sha256sum state/candidates.json); fi
+          /usr/bin/python3 -m shorts prepare --run-id "$RUN_ID" "${args[@]}"
+          if [[ -f state/candidates.json && "$(sha256sum state/candidates.json)" != "$previous" ]]; then
+            echo "trend_updated=true" >> "$GITHUB_OUTPUT"
+          fi
           test "$(wc -c < state/trial.json)" -le 262144
           shopt -s nullglob
-          for video in output/*/short.mp4; do python3 -m shorts.verify "$video"; done
+          for video in output/*/short.mp4; do /usr/bin/python3 -m shorts.verify "$video"; done
       - name: Persist reservations before transferring any video
         if: env.MODE == 'trial' && steps.prepare.outcome == 'success'
         id: checkpoint
@@ -113,13 +157,22 @@ jobs:
           path: state/trial.json
           if-no-files-found: error
           retention-days: 35
+      - name: Preserve short-lived research baseline
+        if: env.MODE == 'trial' && steps.checkpoint.outcome == 'success' && steps.prepare.outputs.trend_updated == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: shorts-trend-${{ env.RUN_ID }}
+          path: state/candidates.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload private videos
         if: env.MODE == 'trial' && steps.checkpoint.outcome == 'success'
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-        run: python3 -m shorts upload --run-id "$RUN_ID"
+        run: /usr/bin/python3 -m shorts upload --run-id "$RUN_ID"
       - name: Persist trial results
         if: always() && env.MODE == 'trial' && steps.checkpoint.outcome == 'success'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

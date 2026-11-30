@@ -76,17 +76,97 @@ TOPICS = (
 
 
 def lesson_for(topic, ordinal):
-    method, action, check = topic.methods[ordinal % len(topic.methods)]
-    example = topic.examples[ordinal // len(topic.methods)]
+    method_index = ordinal % len(topic.methods)
+    method, action, check = topic.methods[method_index]
+    situation = ordinal // len(topic.methods)
+    example = topic.examples[situation]
+    example_detail = DETAILS[topic.name][situation]
+    hook, emphasis, payoff = ANGLES[topic.name][method_index]
     return {
         "id": f"{topic.name.lower()}-{ordinal + 1:02}",
         "topic": topic.name,
+        "method_index": method_index,
         "title": f"{method} while {example}",
-        "script": [
-            f"Try one small experiment while {example}. Here is what to change.",
-            action,
-            check,
-            "Write down what you noticed in one sentence. Keep the change only if it helps you.",
-        ],
-        "tags": [topic.name, "small experiment", "Shorts"],
+        "headline": hook,
+        "beats": ["THE QUESTION", emphasis.upper(), "COMPARE", "KEEP WHAT WORKS"],
+        "script": [hook, f"{example_detail} {action}", check, payoff],
+        "summary": f"A quick {topic.name.lower()} experiment for {example}. {action} {check}",
+        "tags": [topic.name, method, example, "Shorts"],
     }
+
+
+
+# Original hooks and takeaway prompts, in the same order as the methods above.
+ANGLES = {
+    "Focus": (
+        ("How often do you reach?", "Move the phone", "Compare the urge with the number of times you actually picked it up."),
+        ("Catch that stray thought.", "Park the thought", "Your note is a place to return to when the task is done."),
+        ("Stuck? Shrink the task.", "Two minutes", "Save the step that got you moving as your cue for next time."),
+    ),
+    "Learning": (
+        ("Can you say three facts?", "Close the page", "Use the missing fact as tomorrow's first practice question."),
+        ("Try the question backwards.", "Reverse the prompt", "Start tomorrow with the direction that was harder."),
+        ("Could you invent an example?", "Find the mismatch", "Keep a corrected example next to the idea in your notes."),
+    ),
+    "Planning": (
+        ("What does done look like?", "Work backward", "Put a real starting time next to that first step."),
+        ("What is holding you up?", "Find the blocker", "Keep a short list of what you can finish while you wait."),
+        ("When is it enough?", "Set your finish line", "Use the result to decide whether the time limit was realistic."),
+    ),
+    "Writing": (
+        ("Could the reader act now?", "Move the action up", "Ask someone what they would do after reading the first two lines."),
+        ("Can you picture this?", "Swap in one detail", "Keep the detail that creates the clearest picture for your reader."),
+        ("Does your draft jump?", "Read the first lines", "Read the new transition aloud to check how the ideas connect."),
+    ),
+    "Organization": (
+        ("Why is that so far away?", "Give it a home", "If you still leave it elsewhere, notice where it naturally lands."),
+        ("Where should this go?", "Try a holding tray", "Give the tray a review time so it does not become a permanent pile."),
+        ("Would someone find it?", "Label the group", "Ask someone to point to the right spot using only the label."),
+    ),
+    "Photography": (
+        ("One subject. Two angles.", "Move the camera", "Save both frames side by side so you can see what moved behind the subject."),
+        ("Turn the light sideways.", "Compare the shadows", "Look closely at the edges to see where the shape separates from the background."),
+        ("Where does your eye go?", "Leave some room", "Try the crop both ways before deciding which space belongs in the frame."),
+    ),
+}
+
+
+# Context-specific starting conditions give each episode a concrete example.
+DETAILS = {
+    "Focus": (
+        "Open a blank draft for your report.",
+        "Queue up the first slide from the lecture.",
+        "Put your itinerary and map side by side.",
+        "Open the message that needs your first reply.",
+    ),
+    "Learning": (
+        "Start with the map you covered today.",
+        "Choose the last conversation you practiced.",
+        "Pick one diagram from your biology notes.",
+        "Start with a short chapter about one event.",
+    ),
+    "Planning": (
+        "Put the assignment requirements beside your notes.",
+        "Choose when you want dinner on the table.",
+        "Start with the reason people are meeting.",
+        "Write down when you need to leave for the trip.",
+    ),
+    "Writing": (
+        "Start with the paragraph that states your argument.",
+        "Open the draft with your request in it.",
+        "Find the part of the report that describes your recommendation.",
+        "Start with the draft of this week's first story.",
+    ),
+    "Organization": (
+        "Look for the things that get buried in your drawer.",
+        "Empty the smallest pocket of your backpack first.",
+        "Clear just one section of your craft shelf.",
+        "Choose one corner of the counter near where you cook.",
+    ),
+    "Photography": (
+        "Put a houseplant beside a bright window.",
+        "Set a closed book upright on a table.",
+        "Set a mug where you can see its handle.",
+        "Find a small toy with a recognizable silhouette.",
+    ),
+}

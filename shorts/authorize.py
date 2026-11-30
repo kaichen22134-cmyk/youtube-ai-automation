@@ -16,22 +16,22 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import warnings
 import webbrowser
 
-from .youtube import APIError, SCOPES, TOKEN, request
+from .youtube import ANALYTICS_SCOPE, APIError, SCOPES, TOKEN, request
 
 
 AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth"
 
 
-def authorization_url(client_id, redirect, state, verifier):
+def authorization_url(client_id, redirect, state, verifier, scopes=SCOPES):
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     return AUTHORIZE + "?" + urlencode({
         "client_id": client_id, "redirect_uri": redirect, "response_type": "code",
-        "scope": " ".join(SCOPES), "access_type": "offline", "prompt": "consent",
+        "scope": " ".join(scopes), "access_type": "offline", "prompt": "consent",
         "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
     })
 
 
-def wait_for_consent(client_id, timeout=300, browser=None):
+def wait_for_consent(client_id, timeout=300, browser=None, scopes=SCOPES):
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     result = {}
@@ -73,7 +73,7 @@ def wait_for_consent(client_id, timeout=300, browser=None):
         host = f"127.0.0.1:{server.server_port}"
         redirect = f"http://{host}/callback"
         open_browser = browser or (lambda url: webbrowser.open(url, new=1))
-        if not open_browser(authorization_url(client_id, redirect, state, verifier)):
+        if not open_browser(authorization_url(client_id, redirect, state, verifier, scopes)):
             raise APIError("無法開啟瀏覽器，請在有圖形介面的個人電腦重試。")
         deadline = time.monotonic() + timeout
         server.timeout = 0.5
@@ -112,7 +112,8 @@ def save_token(token, home=None):
 
 def main():
     parser = argparse.ArgumentParser(description="在自己的電腦執行一次 YouTube OAuth 授權。")
-    parser.parse_args()
+    parser.add_argument("--analytics", action="store_true", help="另外授權讀取 YouTube Analytics。")
+    args = parser.parse_args()
     if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS") or not sys.stdin.isatty():
         print("請在個人電腦的互動式終端機執行，避免使用 CI 或雲端終端機。", file=sys.stderr)
         return 1
@@ -126,7 +127,8 @@ def main():
         if not secret:
             raise APIError("Client Secret 為空。")
         print("請在開啟的 Google 頁面登入並確認 YouTube 頻道。")
-        code, redirect, verifier = wait_for_consent(client_id)
+        scopes = (*SCOPES, ANALYTICS_SCOPE) if args.analytics else SCOPES
+        code, redirect, verifier = wait_for_consent(client_id, scopes=scopes)
         path = save_token(exchange_code(client_id, secret, code, redirect, verifier))
     except APIError as error:
         print(error, file=sys.stderr)
