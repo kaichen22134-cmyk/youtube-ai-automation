@@ -1,17 +1,18 @@
 # YouTube Shorts 30 天雲端試營運
 
-使用 GitHub Actions、Python 標準函式庫及 FFmpeg 製作 1080×1920 直式影片。配音使用 FFmpeg 內建的 Flite，背景和進度動畫由 FFmpeg 繪製，字幕依各段配音長度產生。輸出包含燒錄字幕、MP4 內嵌字幕軌及獨立 SRT。首版使用英文腳本、字幕與合成音，腳本由自行編寫的實作教案組合產生。沒有付費生成式 AI、線上語音服務、第三方影音素材或本機常駐程序。
+使用 GitHub Actions、Python 標準函式庫及 FFmpeg 製作 1080×1920 直式影片。配音使用 FFmpeg 內建的 Flite，背景和四幕動態示意圖由 Pillow 繪製，FFmpeg 負責轉碼與影音合成，字幕依各段配音長度產生。輸出包含燒錄字幕、MP4 內嵌字幕軌及獨立 SRT。首版使用英文腳本、字幕與合成音，腳本由自行編寫的實作教案組合產生。沒有付費生成式 AI、線上語音服務、第三方影音素材或本機常駐程序。
 
 ## 第一階段手動驗收
 
-將變更審查並合併至 GitHub 預設分支後，在 **Actions → YouTube Shorts trial → Run workflow** 選擇 `demo`。不需要 Secrets。工作會執行單元測試，生成一支原創測試片，驗證解析度、長度、可選字幕、AAC 音訊及完整解碼，最後附上 `shorts-review-*` 成品。下載後播放 `short.mp4`，可檢查畫面、字幕、配音及可讀性。`mock-uploads.json` 記錄模擬私人上傳及成品 SHA-256。
+將變更審查並合併至 GitHub 預設分支後，在 **Actions → YouTube Shorts trial → Run workflow** 選擇 `demo`。不需要 Secrets。工作會執行單元測試，生成兩支原創測試片，驗證解析度、長度、可選字幕、AAC 音訊及完整解碼，最後附上 `shorts-review-*` 成品。下載後播放 `short.mp4`，可檢查畫面、字幕、配音及可讀性。`mock-uploads.json` 記錄模擬私人上傳及成品 SHA-256。
 
-需要在開發環境重現時，可安裝 Python 3.11 以上及支援 Flite、libass、libx264 的 FFmpeg。Ubuntu 可用 `sudo apt-get install ffmpeg fonts-dejavu-core`。
+需要在開發環境重現時，可安裝 Python 3.11 以上、Pillow 及支援 Flite、libass、libx264 的 FFmpeg。Ubuntu 可用 `sudo apt-get install ffmpeg fonts-dejavu-core python3-pil`。
 
 ```bash
 python3 -m unittest discover -s tests -v
 python3 -m shorts demo
 python3 -m shorts.verify output/focus-01/short.mp4
+python3 -m shorts.verify output/photography-01/short.mp4
 ```
 
 ## 一次性授權與 GitHub Secrets
@@ -51,27 +52,55 @@ python3 -m shorts.verify output/focus-01/short.mp4
 
 | 模式 | 要選什麼 | 執行結果 |
 | --- | --- | --- |
-| `demo` | 保留兩個勾選欄空白，無需 Secrets | 一部離線影片與模擬上傳 |
+| `demo` | 保留兩個勾選欄空白，無需 Secrets | 兩部離線影片與模擬上傳 |
 | `research` | 保留兩個勾選欄空白，先設定 API key | 真實搜尋資料、兩部影片與模擬上傳 |
 | `trial` | 勾選 `confirm_private`，僅首輪再勾選 `initialize_trial`，先設定全部 Secrets | 每個台北日期最多兩次私人上傳。完成後至 YouTube Studio 確認頻道及私人狀態 |
 
-工作流程只有手動觸發設定。跨過第 30 天後再次手動執行 `trial` 會更新成效及結案報告，沒有新影片會上傳。
+工作流程預設只有手動觸發。跨過第 30 天後再次手動執行 `trial` 會更新成效及結案報告，沒有新影片會上傳。
 
-### 5. 了解 YouTube API 的私人上傳限制
+### 5. YouTube API 合規審查與公開限制
 
-Google 規定，自 **2020 年 7 月 28 日後**建立且未通過審查的 API 專案，透過 `videos.insert` 上傳的影片限制為私人。OAuth 同意畫面通過驗證與 YouTube API 合規審查是兩道獨立程序。如果未來希望讓工具公開影片，先核對上傳所用的 Google Cloud 專案是否已完成適用的 [YouTube API 合規審查](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits)，再經頻道擁有者核准公開政策及程式變更。目前每次上傳都明確要求私人，因此看見私人影片無法判定專案是否已通過審查。可查專案管理者與 YouTube API Services 的審查通知確認。 [YouTube videos.insert 政策](https://developers.google.com/youtube/v3/docs/videos/insert)
+Google 規定，自 **2020 年 7 月 28 日後**建立且未通過審查的 API 專案，透過 `videos.insert` 上傳的影片限制為私人。OAuth 同意畫面驗證與 YouTube API 合規審查是各自獨立的程序。這個專案每次都明確指定私人，成功的私人上傳只能驗證授權與上傳，無法證實審查結果。
+
+1. 以專案管理者身分開啟 **Google Cloud Console**，選擇目前 GitHub Secrets 所屬的 Google Cloud 專案。在 **IAM 與管理 → 設定** 記下專案編號，確認已啟用 YouTube Data API v3。
+2. 查看管理者信箱是否已有 YouTube API Services 的審查結果。若需申請，開啟 **YouTube API Services 合規審查與配額指南**，由其中的 **YouTube API Services – Audit and Quota Extension Form** 進入官方表單。使用同一個 Cloud 專案編號，依表單選擇適用的審查用途。 [官方指南](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits)
+3. 在表單說明使用情境、頻道操作方式、請求量、OAuth 撤銷流程、資料來源及保存期限。準備不含憑證的畫面或示範，讓審查人員看到授權、私人上傳與成品刪除流程。也說明如何以公開統計進行內部選題，請審查人員確認所用的內部推估符合適用政策。
+4. 在收到 Google 的審查結果、確認限制解除，以及頻道擁有者核准公開政策之前，維持私人上傳。未來若要自動公開，仍需另外審查程式與發布流程。 [YouTube 上傳政策](https://developers.google.com/youtube/v3/docs/videos/insert) · [YouTube API 開發者政策](https://developers.google.com/youtube/terms/developer-policies)
 
 ## 題材、紀錄與 30 天報告
 
 - 在六類英文教學題材搜尋近 14 日影片，每類最多 20 筆，另以 `videos.list` 取得真實觀看數、發布時間、長度及來源。YouTube Data API 的 `videoDuration=short` 是長度篩選。再以 180 秒上限縮小候選，但資料無法可靠判定是否真為直式 Shorts，因此 `research.json` 的結果一律視為候選樣本。流程只讀取統計與中繼資料。
-- 題材以觀看速度最高的五筆樣本中位數估計流量，並以樣本中每日觀看數達 1,000 的筆數估計競爭程度。試營運期間使用自有影片上架後第 2 至 4 天的第一筆有效觀測調整排序。這些數值只用於此專案選題，樣本量、最短計算日齡與私人影片的流量都會影響結果。
+- 同一候選相隔 6 小時至 7 天取得兩次觀看數時，以差值除以時間得到觀測期間的日成長。缺少可比的前次觀測時，用發布以來的觀看速度作為估計，並以樣本中估計每日觀看至少 1,000 的筆數代表競爭程度。兩種值各自記錄在 `research.json`。只用於內部選題；缺少可比資料時不會填入虛構值。
+- 選題回饋採同一影片上架後第 2 至 4 天的有效資料，將觀看及互動加入有限幅度的加分。可讀到平均觀看時間時也納入。私人流量、樣本不足、統計延遲和 0 觀看都會影響可比較性。
 - 六類題材共提供 72 個方法與情境組合。每天優先挑選兩個不同題材、避開已在狀態檔保留的腳本 ID，並產生標題、描述和標籤。這些腳本是固定教案的原創組合，部分方法會在不同情境重複使用。
 - 私人試營運以首次成功儲存狀態的台北日期起算。第 1 至 30 天可產片，漏跑日期不會補發，第 31 天起可手動拉取最後一份統計並生成結案報告。查看該次執行的 `shorts-review-*` 內的 `report.md`。報告列出試營運天數、私人影片數、待核對項目、最新觀看／按讚／留言及題材分析。API 未回傳欄位會顯示「—」。
 - 流程按頻道、試營運 UUID、腳本 ID 與成品雜湊追蹤，每次上傳先儲存 checkpoint。讀取類 API 遇到暫時錯誤會有限次退避重試。影音傳輸的結果若因連線中斷無法確認，當天的保留名額仍有效，重跑時不會重送該批。後續執行會讀取頻道最近 50 支影片，依描述中的試營運識別碼核對待處理項目。若仍待核對，請在 YouTube Studio 檢查同一識別碼及頻道狀態。
+- `shorts-trend-*` 是供下次比對的公開候選觀看數快照，最多保留 7 天。
 - `shorts-state-*` 為試營運帳本，流程依最新版本恢復，預設保留 35 天，每份上限 256 KiB。`shorts-review-*` 含影片、研究資料及報告，預設保留 3 天，每批上限 4 MiB。妥善保存最新帳本與結案報告。若帳本遺失，先還原經確認的備份再續跑。GitHub Actions 成品可由有該儲存庫讀取權限的人取得，需限制檢視者時使用私人儲存庫。
+
+## 觀看時間、排程與緊急停止
+
+**觀看時間。** 原有 Secret 可繼續記錄 Data API 的觀看、按讚和留言。要加上估計觀看分鐘與平均觀看秒數，請先確認儲存庫為**私人**，以免把私人頻道的分析成品暴露給公開儲存庫讀者。然後在既有 Google Cloud 專案啟用 **YouTube Analytics API**，用已下載的程式在自己的電腦再次授權：
+
+```powershell
+py -3 -m shorts.authorize --analytics
+```
+
+選擇原頻道，依前面的方式更新相同的 `YOUTUBE_REFRESH_TOKEN`，在 **Settings → Secrets and variables → Actions → Variables** 新增 `SHORTS_ANALYTICS_ENABLED=true`，再手動執行 `trial`。Analytics 報表按美西日期查詢，資料可能延遲或未回傳私人影片的觀看時間。報告顯示實收值，缺值顯示「—」；遇到權限不足或 API 暫時不可用仍可使用 Data API 的數字。 [YouTube Analytics 查詢](https://developers.google.com/youtube/analytics/reference/reports/query) · [成效欄位](https://developers.google.com/youtube/analytics/metrics)
+
+**排程預設關閉。** 已準備台北時間每天 **09:17** 的 cron（UTC 01:17），目前保留為註解。日後經核准才解除兩行 cron 註解，並設定 Repository Variable `SHORTS_SCHEDULE_ENABLED=true`。排程沿用已存在的私人試營運帳本，按原起始日至第 30 天每天最多保留兩個不同題材；沒有帳本就停止並要求手動初始化。第 31 天起只做結案統計，已結案的排程略過製片與 API 讀取。同日重跑與漏跑都不補發。
+
+**緊急停止。** 設定 Repository Variable `SHORTS_EMERGENCY_STOP=true` 會阻擋新的私人試營運請求。若這時已經有工作在跑，請到 **Actions → 執行紀錄 → Cancel workflow** 取消；若影片已傳到 YouTube，請在 Studio 核對。保留最新的試營運帳本供後續核對。
+
+## 影片素材與免費語音評估
+
+畫面使用程式自行繪製的圖形、圖解、移動物件與場景轉場，無外部影片、圖片或音樂。英文口白從短鉤子開始，分段控制語速和停頓並做音量正規化，燒錄第一幕的重點字幕。Flite 在 GitHub runner 內運行，音色仍為合成語音，沒有按字數收費的外部請求。 [Flite 授權](https://github.com/festvox/flite/blob/master/COPYING) · [DejaVu 字型授權](https://dejavu-fonts.github.io/License.html)
+
+- **Azure Speech F0** 有免費用量，實際可用的聲音、區域、產品條款和資源類型要以帳戶頁面為準。需要另建雲端資源並確認 F0，可評估音質但本版未接入。 [Azure Speech 價格](https://azure.microsoft.com/pricing/details/speech/)
+- **Google Cloud Text-to-Speech** 有方案內免費用量，服務需啟用帳單，超出範圍可能付費。本版不啟用這個服務。 [Google 語音定價](https://cloud.google.com/text-to-speech/pricing)
 
 ## 免費額度與限制
 
 - GitHub 標準 runner 在公開儲存庫免費。查核 GitHub 官方文件後，GitHub Free 私人儲存庫的方案內額度為每月 **500 MB Actions artifact 儲存空間**。執行用量表以 **US$12** 免費額度表達時，標準 Linux 依 **US$0.006／分鐘** 計，相當於 **2,000 Linux 分鐘**。額度與帳號或組織其他工作共用，以帳單頁面顯示為準。[GitHub Actions 計費與額度](https://docs.github.com/en/billing/concepts/product-billing/github-actions) · [runner 費率](https://docs.github.com/en/billing/reference/actions-runner-pricing)
-- 本工作每次上限 15 分鐘，30 次產片加 1 次報告的保守上界為 **465 Linux 分鐘**，另計手動測試與重跑。樣片約 0.54 MB。成品上傳前會計算此儲存庫內尚未過期的成品總量，預計超過 100 MiB 時略過預覽成品；試營運帳本仍另外儲存。此檢查只涵蓋這個儲存庫與 GitHub API 的儲存快照。為維持零額外成本，確認帳號尚有可用額度，並在 GitHub 帳單設定啟用適用的用量超額停止政策。GitHub 排程可能延遲，只在預設分支執行，公開儲存庫 60 天無活動可能停用排程。[GitHub Actions 限制](https://docs.github.com/en/actions/reference/limits) · [事件與排程限制](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
-- 產片日一般執行六次 `search.list`、最多三次取得搜尋結果的 `videos.list`，以及最多兩次 `videos.insert`；另有頻道、核對及統計請求。暫時錯誤重試、手動執行和其他應用會增加 API 用量。Google 專案適用的配額以 Google Cloud Console 為準，無需購買服務或啟用付費生成 API。YouTube 未通過審查的部分 API 專案有上傳隱私限制，本流程固定使用私人。私人影片成效只供流程試營運參考。[YouTube 配額表](https://developers.google.com/youtube/v3/determine_quota_cost) · [YouTube 上傳 API](https://developers.google.com/youtube/v3/docs/videos/insert)
+- 本工作每次上限 15 分鐘，30 次產片加 1 次報告的保守上界為 **465 Linux 分鐘**，另計手動測試與重跑。新版單支樣片小於 0.6 MB。成品上傳前會計算此儲存庫內尚未過期的成品總量，預計超過 100 MiB 時略過預覽成品；試營運帳本仍另外儲存。此檢查只涵蓋這個儲存庫與 GitHub API 的儲存快照。為維持零額外成本，確認帳號尚有可用額度，並在 GitHub 帳單設定啟用適用的用量超額停止政策。GitHub 排程可能延遲，只在預設分支執行，公開儲存庫 60 天無活動可能停用排程。[GitHub Actions 限制](https://docs.github.com/en/actions/reference/limits) · [事件與排程限制](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+- 產片日一般執行六次 `search.list`、最多三次取得搜尋結果的 `videos.list`，以及最多兩次 `videos.insert`；另有頻道、核對及統計請求。啟用 Analytics 後，每次至多另外兩筆 Analytics 查詢（每批最多 50 支，免重試）。暫時錯誤重試、手動執行和其他應用會增加 API 用量。Google 專案適用的配額以 Google Cloud Console 為準，無需購買服務或啟用付費生成 API。YouTube 未通過審查的部分 API 專案有上傳隱私限制，本流程固定使用私人。私人影片成效只供流程試營運參考。[YouTube 配額表](https://developers.google.com/youtube/v3/determine_quota_cost) · [YouTube 上傳 API](https://developers.google.com/youtube/v3/docs/videos/insert)

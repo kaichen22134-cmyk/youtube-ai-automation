@@ -1,7 +1,7 @@
 """Command-line entry points for demo production and the 30-day trial."""
 
 import argparse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import hashlib
 import json
 import logging
@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import statistics
+import subprocess
 import sys
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -21,10 +22,10 @@ from .media import render
 TRIAL_DAYS = 30
 
 
-def write_json(path, data):
+def write_json(path, data, *, compact=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.write_text(json.dumps(data, indent=None if compact else 2, ensure_ascii=False) + "\n", encoding="utf-8")
     temporary.replace(path)
 
 
@@ -36,28 +37,62 @@ def today():
     return datetime.now(ZoneInfo("Asia/Taipei")).date()
 
 
+def observe_growth(evidence, previous):
+    observed = {}
+    stamp = None
+    for rows in evidence.values():
+        for row in rows:
+            stamp = row["observed_at"]
+            observed[row["id"]] = row["views"]
+            baseline = previous.get("views", {}).get(row["id"])
+            if baseline is None or baseline > row["views"]:
+                continue
+            days = (datetime.fromisoformat(stamp) - datetime.fromisoformat(previous["at"])).total_seconds() / 86400
+            if 0.25 <= days <= 7:
+                row["observation_days"] = round(days, 3)
+                row["observed_growth_per_day"] = round((row["views"] - baseline) / days)
+    # Keep a useful baseline through same-day retries and empty search results.
+    if stamp and (not previous or (
+        datetime.fromisoformat(stamp) - datetime.fromisoformat(previous["at"])
+    ) >= timedelta(hours=6)):
+        return {"at": stamp, "views": observed}
+    return previous
+
+
 def rank_topics(evidence, state):
     ranking = []
     for topic in TOPICS:
         rows = sorted(evidence[topic.name], key=lambda row: row["views_per_day"], reverse=True)
         pace = statistics.median([row["views_per_day"] for row in rows[:5]]) if rows else 0
         competition = sum(row["views_per_day"] >= 1000 for row in rows)
+        changes = [row["observed_growth_per_day"] for row in rows if "observed_growth_per_day" in row]
+        growth = statistics.median(sorted(changes, reverse=True)[:5]) if changes else None
         feedback = []
+        retention = []
         for entry in state["uploads"].values():
             if entry["topic"] != topic.name or "video_id" not in entry:
                 continue
             # Compare fixed-age observations to avoid favoring older uploads.
-            for day, snapshot in sorted(state["metrics"].items()):
+            for day, snapshot in sorted(state["metrics"].items(), reverse=True):
                 age = (date.fromisoformat(day) - date.fromisoformat(entry["day"])).days
                 views = snapshot.get(entry["video_id"], {}).get("viewCount")
                 if 2 <= age <= 4 and views is not None:
-                    feedback.append(views / age)
+                    likes = snapshot[entry["video_id"]].get("likeCount", 0)
+                    comments = snapshot[entry["video_id"]].get("commentCount", 0)
+                    feedback.append((views + min(views, likes + comments) * 2) / age)
+                    avg = snapshot[entry["video_id"]].get("averageViewDuration")
+                    if avg is not None and views > 0:
+                        retention.append(avg)
                     break
         bonus = min(1.0, math.log10(1 + statistics.median(feedback)) / 4) if feedback else 0
-        score = math.log10(1 + pace) - math.log10(1 + competition) / 2 + bonus
+        if retention:
+            bonus += min(0.25, statistics.median(retention) / 160)
+        trend = math.log10(1 + growth) if growth is not None else math.log10(1 + pace)
+        score = 0.65 * trend + 0.35 * math.log10(1 + pace) - math.log10(1 + competition) / 2 + bonus
         ranking.append({
             "topic": topic.name, "score": round(score, 4), "sample_count": len(rows),
             "top_five_median_views_per_day": pace, "competition_count": competition,
+            "observed_growth_per_day": growth, "growth_sample_count": len(changes),
             "performance_bonus": round(bonus, 4), "sources": rows,
         })
     return sorted(ranking, key=lambda row: (-row["score"], row["topic"]))
@@ -81,8 +116,7 @@ def select_lessons(ranking, uploads):
 def produce(lesson, output, trial_id=None):
     marker = f"Trial reference: {trial_id or 'preview'}/{lesson['id']}"
     lesson["description"] = (
-        f"An original experiment about {lesson['topic'].lower()}. "
-        f"Try it and record what you observe.\n\n{marker}\n#Shorts"
+        f"{lesson['summary']}\n\n{marker}\n#Shorts"
     )
     folder = output / lesson["id"]
     logging.info("Rendering %s", lesson["id"])
@@ -98,7 +132,7 @@ def demo(output, live_research=False):
         write_json(output / "research.json", ranking)
         lessons = select_lessons(ranking, {})
     else:
-        lessons = [lesson_for(TOPICS[0], 0)]
+        lessons = [lesson_for(TOPICS[0], 0), lesson_for(TOPICS[-1], 0)]
     receipts = []
     for lesson in lessons:
         video = produce(lesson, output)
@@ -136,7 +170,22 @@ def prepare(state_path, output, run_id, initialize):
     if state.setdefault("channel", channel) != channel:
         raise ValueError("OAuth channel does not match the initialized trial")
     youtube.reconcile(state, playlist, token)
-    state["metrics"][day.isoformat()] = youtube.sync_statistics(state, token)
+    snapshot = youtube.sync_statistics(state, token)
+    if os.environ.get("SHORTS_ANALYTICS_ENABLED") == "true":
+        through = datetime.now(ZoneInfo("America/Los_Angeles")).date() - timedelta(days=1)
+        try:
+            analytics = youtube.analytics_statistics(state, token, through)
+        except youtube.APIError as error:
+            logging.warning("Analytics unavailable (%s); continuing with Data API statistics", error)
+        else:
+            for video, values in analytics.items():
+                snapshot.setdefault(video, {}).update(values)
+    previous = state["metrics"].get(day.isoformat(), {})
+    for video, values in snapshot.items():
+        previous.setdefault(video, {}).update(values)
+    state["metrics"][day.isoformat()] = previous
+    cutoff = (day - timedelta(days=29)).isoformat()
+    state["metrics"] = {stamp: values for stamp, values in state["metrics"].items() if stamp >= cutoff}
     elapsed = (day - date.fromisoformat(state["start"])).days
     batch = []
     if elapsed >= TRIAL_DAYS:
@@ -144,7 +193,13 @@ def prepare(state_path, output, run_id, initialize):
     if 0 <= elapsed < TRIAL_DAYS and not any(
         entry["day"] == day.isoformat() for entry in state["uploads"].values()
     ):
-        ranking = rank_topics(youtube.discover(TOPICS, key), state)
+        evidence = youtube.discover(TOPICS, key)
+        baseline_path = state_path.with_name("candidates.json")
+        prior = read_json(baseline_path) if baseline_path.exists() else {}
+        baseline = observe_growth(evidence, prior)
+        if baseline and baseline != prior:
+            write_json(baseline_path, baseline, compact=True)
+        ranking = rank_topics(evidence, state)
         state["research"] = {
             day.isoformat(): [{key: value for key, value in row.items() if key != "sources"} for row in ranking]
         }
@@ -157,12 +212,14 @@ def prepare(state_path, output, run_id, initialize):
             }
             batch.append(lesson["id"])
     state["batch"] = {"run": run_id, "lessons": batch}
-    write_json(state_path, state)
+    write_json(state_path, state, compact=True)
     report(state, output)
     logging.info("Reserved %d upload(s) for this run", len(batch))
 
 
 def upload(state_path, output, run_id):
+    if os.environ.get("SHORTS_EMERGENCY_STOP") == "true":
+        raise ValueError("Private uploads have been paused")
     state = read_json(state_path)
     if state["batch"]["run"] != run_id:
         raise ValueError("Current run does not own the prepared batch")
@@ -185,7 +242,7 @@ def upload(state_path, output, run_id):
         if lesson["id"] != lesson_id:
             raise ValueError("Prepared metadata does not match")
         entry["status"] = "uncertain"
-        write_json(state_path, state)
+        write_json(state_path, state, compact=True)
         logging.info("Uploading %s as private", lesson_id)
         try:
             video_id = youtube.upload_private(video, lesson, token)
@@ -193,7 +250,7 @@ def upload(state_path, output, run_id):
             report(state, output)
             raise
         entry.update(status="uploaded", video_id=video_id)
-        write_json(state_path, state)
+        write_json(state_path, state, compact=True)
         report(state, output)
 
 
@@ -201,12 +258,16 @@ def report(state, output):
     elapsed = max(0, (today() - date.fromisoformat(state["start"])).days + 1)
     entries = state["uploads"]
     active_days = {row["day"] for row in entries.values()}
+    labels = {"viewCount": "觀看", "likeCount": "按讚", "commentCount": "留言",
+              "estimatedMinutesWatched": "估計觀看分鐘", "averageViewDuration": "平均觀看秒數"}
+    totals_fields = tuple(labels)[:-1]
     latest = {}
     for _, snapshot in sorted(state["metrics"].items()):
-        latest.update(snapshot)
+        for video, values in snapshot.items():
+            latest.setdefault(video, {}).update(values)
     totals = {
         name: [values[name] for values in latest.values() if name in values]
-        for name in ("viewCount", "likeCount", "commentCount")
+        for name in totals_fields
     }
     lines = [
         "# 30 天試營運報告", "",
@@ -215,33 +276,35 @@ def report(state, output):
         f"- 已取得私人上傳影片 ID {sum('video_id' in row for row in entries.values())} 部",
         f"- 保留或待核對 {sum('video_id' not in row for row in entries.values())} 部",
         f"- 有保留上傳名額的天數 {len(active_days)} / {min(elapsed, TRIAL_DAYS)} 天",
-        "- 觀看、按讚及留言僅列出 API 有回傳的數值。私人影片數據無法代表公開流量。",
+        "- 觀看、按讚及留言及觀看時間僅列出 API 有回傳的數值。缺值顯示「—」。私人影片數據無法代表公開流量。",
     ]
-    for name, label in (("viewCount", "觀看"), ("likeCount", "按讚"), ("commentCount", "留言")):
+    for name in totals_fields:
+        label = labels[name]
         values = totals[name]
         lines.append(f"- 最新已知{label}合計 {sum(values) if values else '—'}（涵蓋 {len(values)} 部）")
     lines.extend([
-        "", "| 日期 | 題材 | 影片或狀態 | 最新觀測日期 | 觀看 | 按讚 | 留言 |",
-        "| --- | --- | --- | --- | ---: | ---: | ---: |",
+        "", "| 日期 | 題材 | 影片或狀態 | 最近有資料日期 | 觀看 | 按讚 | 留言 | 估計觀看分鐘 | 平均觀看秒數 |",
+        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ])
     for lesson, entry in sorted(entries.items(), key=lambda pair: (pair[1]["day"], pair[0])):
         video = entry.get("video_id")
         observations = [(day, snapshot[video]) for day, snapshot in sorted(state["metrics"].items())
                         if video in snapshot]
-        day, values = observations[-1] if observations else ("—", {})
+        day = observations[-1][0] if observations else "—"
+        values = latest.get(video, {})
         result = f"https://www.youtube.com/watch?v={video}" if video else f"{lesson} ({entry['status']})"
         lines.append(f"| {entry['day']} | {entry['topic']} | {result} | {day} | "
                      + " | ".join(str(values.get(name, "—"))
-                                  for name in ("viewCount", "likeCount", "commentCount")) + " |")
+                                  for name in labels) + " |")
 
     lines.extend(["", "## 題材分析與優化", "",
-                  "排序使用最近樣本觀看速度、競爭樣本數及發布後第 2 至 4 天的頻道資料。", "",
-                  "| 題材 | 最近一次分數 | 樣本 | 高流量競爭樣本 | 頻道回饋加分 |",
-                  "| --- | ---: | ---: | ---: | ---: |"])
+                  "排序優先使用兩次觀測的日成長，缺樣本時用發布以來的觀看速度估計。競爭度及發布後第 2 至 4 天的頻道資料也會影響排序。", "",
+                  "| 題材 | 最近一次分數 | 樣本 | 有成長樣本 | 高流量競爭樣本 | 頻道回饋加分 |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: |"])
     if state["research"]:
         for row in state["research"][max(state["research"])]:
             lines.append(f"| {row['topic']} | {row['score']} | {row['sample_count']} | "
-                         f"{row['competition_count']} | {row['performance_bonus']} |")
+                         f"{row.get('growth_sample_count', '—')} | {row['competition_count']} | {row['performance_bonus']} |")
     output.mkdir(parents=True, exist_ok=True)
     (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -266,7 +329,7 @@ def main():
             upload(args.state, args.output, args.run_id)
         else:
             report(read_json(args.state), args.output)
-    except (youtube.APIError, ValueError, OSError) as exc:
+    except (youtube.APIError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         logging.error("%s", exc)
         return 1
     return 0

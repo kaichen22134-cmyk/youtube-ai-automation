@@ -161,5 +161,45 @@ class TrialTests(unittest.TestCase):
         self.assertIn("按讚合計 —（涵蓋 0 部）", text)
 
 
+class PhaseThreeTests(unittest.TestCase):
+    def test_growth_uses_two_observations_and_omits_missing_or_decreasing_values(self):
+        from shorts.__main__ import observe_growth
+
+        current = "2026-11-30T03:00:00+00:00"
+        evidence = {"Focus": [
+            {"id": "a", "views": 175, "observed_at": current},
+            {"id": "b", "views": 9, "observed_at": current},
+            {"id": "c", "views": 500, "observed_at": current},
+        ]}
+        result = observe_growth(evidence, {"at": "2026-11-29T15:00:00+00:00", "views": {"a": 100, "b": 12}})
+        self.assertEqual(evidence["Focus"][0]["observed_growth_per_day"], 150)
+        self.assertNotIn("observed_growth_per_day", evidence["Focus"][1])
+        self.assertNotIn("observed_growth_per_day", evidence["Focus"][2])
+        self.assertEqual(result, {"at": current, "views": {"a": 175, "b": 9, "c": 500}})
+
+    @patch("shorts.youtube.request")
+    def test_analytics_reads_available_values_only(self, request):
+        request.return_value = ({
+            "columnHeaders": [{"name": name} for name in
+                              ("video", "estimatedMinutesWatched", "averageViewDuration")],
+            "rows": [["abc", 12, 23], ["xyz", 0, None], ["outside", 11, 40]],
+        }, {})
+        state = {"start": "2026-11-20", "uploads": {
+            "one": {"video_id": "abc"}, "two": {"video_id": "xyz"}, "pending": {},
+        }}
+        values = youtube.analytics_statistics(state, "test-token", date(2026, 11, 29))
+        self.assertEqual(values, {"abc": {"estimatedMinutesWatched": 12, "averageViewDuration": 23},
+                                  "xyz": {"estimatedMinutesWatched": 0}})
+        self.assertIn("filters=video%3D%3Dabc%2Cxyz", request.call_args.args[0])
+        self.assertFalse(request.call_args.kwargs["retry"])
+
+    @patch.dict("os.environ", {"SHORTS_EMERGENCY_STOP": "true"})
+    @patch("shorts.youtube.credentials")
+    def test_emergency_stop_blocks_before_reading_credentials(self, credentials):
+        with self.assertRaisesRegex(ValueError, "paused"):
+            upload(Path("absent.json"), Path("absent"), "test")
+        credentials.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

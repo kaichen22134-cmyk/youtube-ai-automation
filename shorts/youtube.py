@@ -1,6 +1,6 @@
 """YouTube Data API access and resumable private uploads using the standard library."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 import random
@@ -11,6 +11,8 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
+ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports"
+ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
 TOKEN = "https://oauth2.googleapis.com/token"
@@ -207,3 +209,29 @@ def sync_statistics(state, token):
         }
         for item in video_details(ids, token=token)
     }
+
+
+def analytics_statistics(state, token, through):
+    """Read trial-to-date watch data grouped by video, using API calendar days."""
+    start = date.fromisoformat(state["start"]) - timedelta(days=1)
+    if through < start:
+        return {}
+    ids = sorted({entry["video_id"] for entry in state["uploads"].values() if "video_id" in entry})
+    metrics = ("estimatedMinutesWatched", "averageViewDuration")
+    output = {}
+    for batch in batches(ids):
+        members = set(batch.split(","))
+        params = urlencode({
+            "ids": "channel==MINE", "startDate": start.isoformat(), "endDate": through.isoformat(),
+            "metrics": ",".join(metrics), "dimensions": "video", "filters": f"video=={batch}",
+            "maxResults": 50,
+        })
+        data, _ = request(f"{ANALYTICS}?{params}", headers={"Authorization": f"Bearer {token}"}, retry=False)
+        columns = [column["name"] for column in data.get("columnHeaders", [])]
+        for row in data.get("rows", []):
+            values = dict(zip(columns, row))
+            if values.get("video") in members:
+                output[values["video"]] = {
+                    key: values[key] for key in metrics if isinstance(values.get(key), (int, float))
+                }
+    return output
