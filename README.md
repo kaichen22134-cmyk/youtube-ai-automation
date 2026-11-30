@@ -15,6 +15,12 @@ python3 -m shorts.verify output/focus-01/short.mp4
 python3 -m shorts.verify output/photography-01/short.mp4
 ```
 
+若變更畫面或影音合成，請額外執行完整渲染回歸測試。它會逐一產出所有教案組合的影片，檢查影音解碼、字幕內容、燒錄字幕與圖解動畫。測試使用暫存目錄，無需 YouTube 憑證。
+
+```bash
+python3 -m unittest discover -s tests -p render_regression.py -v
+```
+
 ## 一次性授權與 GitHub Secrets
 
 ### 1. 在 Google 建立憑證
