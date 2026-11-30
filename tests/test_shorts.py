@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from shorts import youtube
-from shorts.__main__ import prepare, rank_topics, report, select_lessons, upload, write_json
+from shorts.__main__ import daily_upload_status, prepare, today, upload_status_line, rank_topics, report, select_lessons, upload, write_json
 from shorts.editorial import TOPICS, lesson_for
 
 
@@ -152,6 +152,19 @@ class TrialTests(unittest.TestCase):
         render.assert_not_called()
         self.assertIn("30 / 30", (self.output / "report.md").read_text())
 
+    @patch("shorts.__main__.render", side_effect=fake_render)
+    @patch("shorts.youtube.upload_private", return_value="video-one")
+    def test_batch_stops_between_transfers_at_taipei_midnight(self, transfer, _render):
+        prepare(self.state, self.output, "first", True)
+        next_day = date(2026, 12, 1)
+        with patch("shorts.__main__.today", side_effect=[self.day, next_day]):
+            with self.assertLogs(level="WARNING") as logs:
+                upload(self.state, self.output, "first")
+        self.assertIn("outside its Taipei upload date", logs.output[0])
+        transfer.assert_called_once()
+        entries = json.loads(self.state.read_text())["uploads"].values()
+        self.assertEqual({entry["status"] for entry in entries}, {"uploaded", "reserved"})
+
     def test_stats_report_distinguishes_zero_from_missing(self):
         report({"start": self.day.isoformat(), "research": {}, "uploads": {
             "focus-01": {"topic": "Focus", "day": self.day.isoformat(), "video_id": "abc"},
@@ -159,6 +172,21 @@ class TrialTests(unittest.TestCase):
         text = (self.output / "report.md").read_text()
         self.assertIn("觀看合計 0（涵蓋 1 部）", text)
         self.assertIn("按讚合計 —（涵蓋 0 部）", text)
+
+
+class TrialCalendarTests(unittest.TestCase):
+    def test_rollover_at_1600_utc_and_30_day_inclusive_window(self):
+        state = {"start": "2026-11-30", "uploads": {}}
+        self.assertEqual(today(datetime(2026, 11, 30, 15, 59, tzinfo=timezone.utc)), date(2026, 11, 30))
+        self.assertEqual(today(datetime(2026, 11, 30, 16, 0, tzinfo=timezone.utc)), date(2026, 12, 1))
+        self.assertEqual(daily_upload_status(state, date(2026, 11, 29))[0], "trial_not_started")
+        last_day = date(2026, 12, 29)
+        self.assertEqual(daily_upload_status(state, last_day)[0], "eligible")
+        self.assertEqual(daily_upload_status(state, date(2026, 12, 30))[0], "trial_ended")
+        state["uploads"]["focus-01"] = {"day": last_day.isoformat(), "status": "uncertain"}
+        self.assertEqual(daily_upload_status(state, last_day), ("daily_batch_already_reserved", 0, 1, None))
+        self.assertIn("剩餘可用名額 0", upload_status_line(state, last_day))
+        self.assertIn("no_eligible_lessons", upload_status_line(state, date(2026, 11, 30), batch_size=0))
 
 
 class PhaseThreeTests(unittest.TestCase):

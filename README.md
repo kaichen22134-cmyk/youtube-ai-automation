@@ -96,6 +96,8 @@ py -3 -m shorts.authorize --analytics
 
 **排程預設關閉。** 已準備台北時間每天 **09:17** 的 cron（UTC 01:17），目前保留為註解。日後經核准才解除兩行 cron 註解，並設定 Repository Variable `SHORTS_SCHEDULE_ENABLED=true`。排程沿用已存在的私人試營運帳本，按原起始日至第 30 天每天最多保留兩個不同題材；沒有帳本就停止並要求手動初始化。第 31 天起只做結案統計，已結案的排程略過製片與 API 讀取。同日重跑與漏跑都不補發。
 
+**看到 `Reserved 0` 時。** 到執行紀錄的 **Prepare videos and reserve upload IDs** 看原因、今日已確認上傳、已占名額、剩餘可用名額和下一個可上傳時間。`report.md` 也會顯示這些欄位。每日以台北午夜（UTC 16:00）重新計算，保留中與待核對的影片也占名額。同日已有批次就不會補發。跨過午夜的舊批次會停止傳送尚未開始的影片。若明天仍在 30 天試營運內，可在台北時間 00:00 後手動執行 `trial`，勾選 `confirm_private` 並保持 `initialize_trial` 未勾選。
+
 **緊急停止。** 設定 Repository Variable `SHORTS_EMERGENCY_STOP=true` 會阻擋新的私人試營運請求。若這時已經有工作在跑，請到 **Actions → 執行紀錄 → Cancel workflow** 取消；若影片已傳到 YouTube，請在 Studio 核對。保留最新的試營運帳本供後續核對。
 
 ## 影片素材與免費語音評估

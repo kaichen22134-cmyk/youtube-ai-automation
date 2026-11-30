@@ -84,6 +84,7 @@ jobs:
             test "$(wc -c < state/trial.json)" -le 262144
             if [[ "$GITHUB_EVENT_NAME" == schedule ]] && jq -e '.closed == true' state/trial.json > /dev/null; then
               echo "closed=true" >> "$GITHUB_OUTPUT"
+              echo "30-day trial already ended. No new uploads are scheduled."
               exit 0
             fi
             trend_id=$(jq -r --arg branch "$DEFAULT_BRANCH" --argjson repo "$GITHUB_REPOSITORY_ID" '
