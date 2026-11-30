@@ -1,0 +1,165 @@
+from datetime import date, datetime, timezone
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from shorts import youtube
+from shorts.__main__ import prepare, rank_topics, report, select_lessons, upload, write_json
+from shorts.editorial import TOPICS, lesson_for
+
+
+class ResearchTests(unittest.TestCase):
+    @patch("shorts.youtube.youtube_get")
+    def test_real_api_fields_and_duration_filter(self, get):
+        def response(resource, params, **kwargs):
+            if resource == "search":
+                return {"items": [{"id": {"videoId": value}} for value in ("a", "b", "c")]}
+            snippet = {"title": "Source", "channelTitle": "Channel", "publishedAt": "2026-11-27T00:00:00Z"}
+            return {"items": [
+                {"id": "a", "snippet": snippet, "contentDetails": {"duration": "PT29S"},
+                 "statistics": {"viewCount": "4200"}},
+                {"id": "b", "snippet": snippet, "contentDetails": {"duration": "PT3M1S"},
+                 "statistics": {"viewCount": "123"}},
+                {"id": "c", "snippet": snippet, "contentDetails": {"duration": "PT9S"}},
+            ]}
+        get.side_effect = response
+        result = youtube.discover(TOPICS[:1], "key", datetime(2026, 11, 29, tzinfo=timezone.utc))
+        self.assertEqual(result["Focus"], [{
+            "id": "a", "title": "Source", "channel": "Channel", "url": "https://www.youtube.com/watch?v=a",
+            "published_at": "2026-11-27T00:00:00Z", "duration_seconds": 29,
+            "views": 4200, "views_per_day": 2100, "observed_at": "2026-11-29T00:00:00+00:00",
+        }])
+        self.assertEqual(get.call_args_list[0].args[1]["publishedAfter"], "2026-11-15T00:00:00Z")
+
+    def test_feedback_and_thirty_days_without_repeating_lesson_ids(self):
+        evidence = {topic.name: [] for topic in TOPICS}
+        evidence["Focus"] = [{"views_per_day": 2000}]
+        state = {"trial_id": "this-trial", "uploads": {"focus-01": {"topic": "Focus", "video_id": "abc", "day": "2026-11-20"}},
+                 "metrics": {"2026-11-22": {"abc": {"viewCount": 120}}}}
+        ranking = rank_topics(evidence, state)
+        self.assertEqual(ranking[0]["topic"], "Focus")
+        self.assertGreater(ranking[0]["performance_bonus"], 0)
+        self.assertEqual(ranking[0]["competition_count"], 1)
+        selected = {}
+        for _ in range(30):
+            lessons = select_lessons(ranking, selected)
+            self.assertEqual(len({lesson["topic"] for lesson in lessons}), 2)
+            for lesson in lessons:
+                self.assertNotIn(lesson["id"], selected)
+                selected[lesson["id"]] = lesson
+        self.assertEqual(len({tuple(item["script"]) for item in selected.values()}), 60)
+
+
+class PrivateUploadTests(unittest.TestCase):
+    @patch("shorts.youtube.request")
+    def test_resumable_metadata_and_transfer_are_private(self, request):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "short.mp4"
+            path.write_bytes(b"fake mp4 for HTTP contract")
+            lesson = lesson_for(TOPICS[0], 0)
+            lesson["description"] = "Original"
+            url = youtube.UPLOAD + "?upload_id=example"
+            request.side_effect = [({}, {"Location": url}), ({"id": "abc"}, {})]
+            self.assertEqual(youtube.upload_private(path, lesson, "token"), "abc")
+            start, transfer = request.call_args_list
+            self.assertEqual(json.loads(start.kwargs["data"])["status"]["privacyStatus"], "private")
+            self.assertFalse(start.kwargs["retry"])
+            self.assertEqual(transfer.args[0], url)
+            self.assertEqual(transfer.kwargs["method"], "PUT")
+            self.assertFalse(transfer.kwargs["retry"])
+
+    @patch("shorts.youtube.request")
+    def test_rejects_untrusted_resumable_destination(self, request):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "short.mp4"
+            path.touch()
+            request.return_value = ({}, {"Location": "https://example.org/upload"})
+            with self.assertRaises(youtube.APIError):
+                youtube.upload_private(path, {**lesson_for(TOPICS[0], 0), "description": "demo"}, "token")
+            self.assertEqual(request.call_count, 1)
+
+    @patch("shorts.youtube.video_details")
+    @patch("shorts.youtube.youtube_get")
+    def test_reconcile_only_unique_exact_channel_markers(self, get, details):
+        get.return_value = {"items": [{"contentDetails": {"videoId": "a"}}]}
+        details.return_value = [{"id": "a", "snippet": {"description": "text\nTrial reference: this-trial/focus-01"}}]
+        state = {"trial_id": "this-trial", "uploads": {"focus-01": {"status": "uncertain"}, "focus-02": {"status": "reserved"}}}
+        youtube.reconcile(state, "owned-playlist", "token")
+        self.assertEqual(state["uploads"]["focus-01"], {"status": "uploaded", "video_id": "a"})
+        self.assertEqual(state["uploads"]["focus-02"], {"status": "reserved"})
+
+
+class TrialTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.output = Path(directory.name) / "output"
+        self.state = Path(directory.name) / "state.json"
+        self.day = date(2026, 11, 30)
+        for target, value in (
+            ("shorts.__main__.today", self.day),
+            ("shorts.__main__.required_key", "key"),
+            ("shorts.youtube.credentials", "token"),
+            ("shorts.youtube.own_channel", ("channel", "playlist")),
+            ("shorts.youtube.reconcile", None),
+            ("shorts.youtube.sync_statistics", {}),
+            ("shorts.youtube.discover", {topic.name: [] for topic in TOPICS}),
+        ):
+            patcher = patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def fake_render(lesson, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "short.mp4"
+        path.write_bytes(lesson["id"].encode())
+        return path
+
+    @patch("shorts.__main__.render", side_effect=fake_render)
+    @patch("shorts.youtube.upload_private", side_effect=youtube.APIError("response lost"))
+    def test_ambiguous_transfer_does_not_repeat(self, transfer, _render):
+        prepare(self.state, self.output, "first", True)
+        reserved = json.loads(self.state.read_text())
+        self.assertEqual(len(reserved["batch"]["lessons"]), 2)
+        with self.assertRaises(youtube.APIError):
+            upload(self.state, self.output, "first")
+        with self.assertRaises(ValueError):
+            upload(self.state, self.output, "first")
+        self.assertEqual(transfer.call_count, 1)
+        prepare(self.state, self.output, "retry", False)
+        self.assertEqual(json.loads(self.state.read_text())["batch"]["lessons"], [])
+        upload(self.state, self.output, "retry")
+        self.assertEqual(transfer.call_count, 1)
+
+    @patch("shorts.__main__.render", side_effect=fake_render)
+    @patch("shorts.youtube.upload_private", side_effect=["video-one", "video-two"])
+    def test_successful_batch_retains_both_receipts(self, transfer, _render):
+        prepare(self.state, self.output, "first", True)
+        upload(self.state, self.output, "first")
+        state = json.loads(self.state.read_text())
+        self.assertEqual({entry["video_id"] for entry in state["uploads"].values()},
+                         {"video-one", "video-two"})
+        self.assertEqual(transfer.call_count, 2)
+        self.assertIn("私人上傳影片 ID 2 部", (self.output / "report.md").read_text())
+
+    @patch("shorts.__main__.render")
+    def test_no_new_media_after_trial(self, render):
+        write_json(self.state, {"start": "2026-10-31", "uploads": {}, "metrics": {}, "research": {}})
+        prepare(self.state, self.output, "after", False)
+        render.assert_not_called()
+        self.assertIn("30 / 30", (self.output / "report.md").read_text())
+
+    def test_stats_report_distinguishes_zero_from_missing(self):
+        report({"start": self.day.isoformat(), "research": {}, "uploads": {
+            "focus-01": {"topic": "Focus", "day": self.day.isoformat(), "video_id": "abc"},
+        }, "metrics": {self.day.isoformat(): {"abc": {"viewCount": 0}}}}, self.output)
+        text = (self.output / "report.md").read_text()
+        self.assertIn("觀看合計 0（涵蓋 1 部）", text)
+        self.assertIn("按讚合計 —（涵蓋 0 部）", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

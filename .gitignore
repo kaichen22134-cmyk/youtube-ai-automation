@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local trial output
+/output/
+/state/
+
+# OAuth downloads and local authorization output
+client_secret*.json
+credentials.json
+refresh-token.txt
+youtube-oauth-*/

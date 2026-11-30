@@ -1,0 +1,209 @@
+"""YouTube Data API access and resumable private uploads using the standard library."""
+
+from datetime import datetime, timedelta, timezone
+import json
+import os
+import random
+import re
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+API = "https://www.googleapis.com/youtube/v3"
+UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
+TOKEN = "https://oauth2.googleapis.com/token"
+SCOPES = ("https://www.googleapis.com/auth/youtube.upload",
+          "https://www.googleapis.com/auth/youtube.readonly")
+
+
+class APIError(RuntimeError):
+    pass
+
+
+def failure_hint(error):
+    # Never log the response body: it may contain request or credential material.
+    try:
+        payload = json.loads(error.read(16_384))
+        details = payload.get("error", {})
+        if isinstance(details, dict):
+            reasons = {row.get("reason") for row in details.get("errors", [])}
+            if reasons & {"quotaExceeded", "dailyLimitExceeded", "dailyLimitExceededUnreg"}:
+                return "; check YouTube Data API quota in Google Cloud Console"
+        if details == "invalid_grant":
+            return "; OAuth authorization may have expired or been revoked"
+    except (AttributeError, OSError, TypeError, ValueError):
+        pass
+    return ""
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def request(url, *, data=None, headers=None, method=None, retry=True):
+    opener = build_opener(NoRedirect())
+    for attempt in range(4 if retry else 1):
+        try:
+            with opener.open(Request(url, data, headers or {}, method=method), timeout=120) as result:
+                payload = json.loads(result.read() or "{}")
+                if not isinstance(payload, dict):
+                    raise ValueError("Unexpected response")
+                return payload, result.headers
+        except HTTPError as error:
+            code = error.code
+            header = error.headers.get("Retry-After", "")
+            delay = min(int(header), 60) if header.isascii() and header.isdigit() else 0
+            hint = failure_hint(error) if code in (400, 403) else ""
+            error.close()
+            if code not in (429, 500, 502, 503, 504) or not retry or attempt == 3:
+                raise APIError(f"YouTube HTTP {code}{hint}") from None
+        except (URLError, OSError, ValueError):
+            if not retry or attempt == 3:
+                raise APIError("YouTube request failed or response could not be read") from None
+            delay = 0
+        time.sleep(max(delay, 2 ** attempt + random.random()))
+    raise AssertionError("retry loop exhausted")
+
+
+def youtube_get(resource, params, *, key=None, token=None):
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    if key:
+        params = {**params, "key": key}
+    return request(f"{API}/{resource}?{urlencode(params)}", headers=headers)[0]
+
+
+def credentials():
+    fields = ("CLIENT_ID", "CLIENT_SECRET", "REFRESH_TOKEN")
+    missing = [f"YOUTUBE_{field}" for field in fields if not os.environ.get(f"YOUTUBE_{field}")]
+    if missing:
+        raise APIError("Missing secrets: " + ", ".join(missing))
+    payload = {field.lower(): os.environ[f"YOUTUBE_{field}"] for field in fields}
+    payload["grant_type"] = "refresh_token"
+    token, _ = request(TOKEN, data=urlencode(payload).encode(), method="POST")
+    if not token.get("access_token"):
+        raise APIError("OAuth refresh did not return an access token")
+    return token["access_token"]
+
+
+def batches(ids):
+    for index in range(0, len(ids), 50):
+        yield ",".join(ids[index:index + 50])
+
+
+def video_details(ids, *, key=None, token=None):
+    for batch in batches(ids):
+        data = youtube_get("videos", {"part": "snippet,contentDetails,statistics,status", "id": batch},
+                           key=key, token=token)
+        yield from data.get("items", [])
+
+
+def duration_seconds(value):
+    match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", value)
+    if not match or not any(match.groups()):
+        return None
+    hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def discover(topics, key, now=None):
+    now = now or datetime.now(timezone.utc)
+    after = (now - timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    hits = {}
+    for topic in topics:
+        result = youtube_get("search", {
+            "part": "snippet", "type": "video", "videoDuration": "short",
+            "publishedAfter": after, "order": "viewCount", "maxResults": 20,
+            "relevanceLanguage": "en", "regionCode": "US", "q": topic.query,
+        }, key=key)
+        hits[topic.name] = {item["id"]["videoId"] for item in result.get("items", [])}
+    ids = sorted(set().union(*hits.values()))
+    rows = {item["id"]: item for item in video_details(ids, key=key)}
+    output = {}
+    for topic, matches in hits.items():
+        evidence = []
+        for video_id in sorted(matches & rows.keys()):
+            item = rows[video_id]
+            snippet = item["snippet"]
+            duration = duration_seconds(item["contentDetails"]["duration"])
+            views = item.get("statistics", {}).get("viewCount")
+            if not duration or duration > 180 or views is None:
+                continue
+            published = datetime.fromisoformat(snippet["publishedAt"].replace("Z", "+00:00"))
+            age_days = max(0.25, (now - published).total_seconds() / 86400)
+            evidence.append({
+                "id": video_id, "url": f"https://www.youtube.com/watch?v={video_id}",
+                "title": snippet["title"], "channel": snippet["channelTitle"],
+                "published_at": snippet["publishedAt"], "duration_seconds": duration,
+                "views": int(views), "observed_at": now.isoformat(), "views_per_day": round(int(views) / age_days),
+            })
+        output[topic] = evidence
+    return output
+
+
+def upload_private(path, lesson, token):
+    headers = {"Authorization": f"Bearer {token}"}
+    body = json.dumps({
+        "snippet": {
+            "title": lesson["title"], "description": lesson["description"],
+            "tags": lesson["tags"], "categoryId": "27", "defaultLanguage": "en",
+        },
+        "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
+    }).encode()
+    _, response = request(f"{UPLOAD}?part=snippet,status&uploadType=resumable", data=body,
+                          headers={**headers, "Content-Type": "application/json",
+                                   "X-Upload-Content-Type": "video/mp4",
+                                   "X-Upload-Content-Length": str(path.stat().st_size)},
+                          method="POST", retry=False)
+    location = response.get("Location", "")
+    parsed = urlsplit(location)
+    if (parsed.scheme, parsed.netloc, parsed.path) != ("https", "www.googleapis.com", "/upload/youtube/v3/videos"):
+        raise APIError("Unexpected resumable upload endpoint")
+    result, _ = request(location, data=path.read_bytes(), method="PUT",
+                        headers={**headers, "Content-Type": "video/mp4"}, retry=False)
+    if not result.get("id"):
+        raise APIError("Upload response has no video ID")
+    return result["id"]
+
+
+def own_channel(token):
+    data = youtube_get("channels", {"part": "contentDetails", "mine": "true"}, token=token)
+    items = data.get("items", [])
+    if len(items) != 1:
+        raise APIError("OAuth must identify one YouTube channel")
+    item = items[0]
+    return item["id"], item["contentDetails"]["relatedPlaylists"]["uploads"]
+
+
+def reconcile(state, playlist, token):
+    pending = {lesson: entry for lesson, entry in state["uploads"].items() if "video_id" not in entry}
+    if not pending:
+        return
+    result = youtube_get("playlistItems", {
+        "part": "contentDetails", "playlistId": playlist, "maxResults": 50,
+    }, token=token)
+    ids = [item["contentDetails"]["videoId"] for item in result.get("items", [])]
+    matches = {}
+    prefix = f"Trial reference: {state['trial_id']}/"
+    for item in video_details(ids, token=token):
+        for line in set(item["snippet"].get("description", "").splitlines()):
+            lesson = line.removeprefix(prefix)
+            if line.startswith(prefix) and lesson in pending:
+                matches.setdefault(lesson, []).append(item["id"])
+    for lesson, ids in matches.items():
+        if len(ids) == 1:
+            pending[lesson].update(status="uploaded", video_id=ids[0])
+
+
+def sync_statistics(state, token):
+    ids = [entry["video_id"] for entry in state["uploads"].values() if "video_id" in entry]
+    return {
+        item["id"]: {
+            name: int(item["statistics"][name])
+            for name in ("viewCount", "likeCount", "commentCount")
+            if item.get("statistics", {}).get(name) is not None
+        }
+        for item in video_details(ids, token=token)
+    }
