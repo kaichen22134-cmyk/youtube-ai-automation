@@ -33,7 +33,7 @@ class OpenResearchTests(unittest.TestCase):
             {"id": key, "snippet": {"title": title, "publishedAt": "2026-11-28T00:00:00Z",
                                      "channelTitle": "Example", "categoryId": "24"},
              "contentDetails": {"duration": "PT21S"}, "statistics": {"viewCount": "400"}}
-            for key, title in [("a", "A quick recipe"), ("b", "An unrelated clip")]
+            for key, title in [("a", "A quick sandwich recipe"), ("b", "An unrelated clip")]
         ]
         topics = [topic for topic in TOPICS if topic.name == "Kitchen"]
         records = youtube.discover(topics, "mock-key", datetime(2026, 12, 1, tzinfo=timezone.utc))

@@ -16,7 +16,7 @@ class ResearchTests(unittest.TestCase):
         def response(resource, params, **kwargs):
             if resource == "search":
                 return {"items": [{"id": {"videoId": value}} for value in ("a", "b", "c")]}
-            snippet = {"title": "Focus sample", "channelTitle": "Channel", "publishedAt": "2026-11-27T00:00:00Z"}
+            snippet = {"title": "Focus at work", "channelTitle": "Channel", "publishedAt": "2026-11-27T00:00:00Z"}
             return {"items": [
                 {"id": "a", "snippet": snippet, "contentDetails": {"duration": "PT29S"},
                  "statistics": {"viewCount": "4200"}},
@@ -27,7 +27,8 @@ class ResearchTests(unittest.TestCase):
         get.side_effect = response
         result = youtube.discover(TOPICS[:1], "key", datetime(2026, 11, 29, tzinfo=timezone.utc))
         self.assertEqual(result["Focus"], [{
-            "id": "a", "title": "Focus sample", "channel": "Channel", "url": "https://www.youtube.com/watch?v=a",
+            "id": "a", "title": "Focus at work", "channel": "Channel", "url": "https://www.youtube.com/watch?v=a",
+            "relevance_concepts": ["focus", "work"],
             "published_at": "2026-11-27T00:00:00Z", "duration_seconds": 29,
             "views": 4200, "views_per_day": 2100, "observed_at": "2026-11-29T00:00:00+00:00",
         }])
@@ -216,7 +217,7 @@ class PhaseThreeTests(unittest.TestCase):
         self.assertEqual(evidence["Focus"][0]["observed_growth_per_day"], 150)
         self.assertNotIn("observed_growth_per_day", evidence["Focus"][1])
         self.assertNotIn("observed_growth_per_day", evidence["Focus"][2])
-        self.assertEqual(result, {"at": current, "views": {"a": 175, "b": 9, "c": 500}})
+        self.assertEqual(result["snapshots"][-1], {"at": current, "views": {"a": 175, "b": 9, "c": 500}})
 
     @patch("shorts.youtube.request")
     def test_analytics_reads_available_values_only(self, request):
