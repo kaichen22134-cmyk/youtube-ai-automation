@@ -69,14 +69,14 @@ def render(lesson, destination):
         wav = f"voice-{index}.wav"
         run(*ffmpeg, "-f", "lavfi", "-i", f"flite=textfile={voice.name}:voice=slt", raw, cwd=destination)
         spoken = float(probe(destination / raw)["format"]["duration"])
-        pace = max(1.05, spoken / 2.7) if index == 1 else 1.04
-        pause = 0.12 if index == 1 else 0.32
+        pace = max(1.05, spoken / 1.78) if index == 1 else 1.04
+        pause = 0.08 if index == 1 else 0.30
         run(*ffmpeg, "-i", raw, "-af", f"atempo={pace},apad=pad_dur={pause}", "-ar", "48000",
             wav, cwd=destination)
         end = offset + float(probe(destination / wav)["format"]["duration"])
         if not math.isfinite(end) or end <= offset:
             raise ValueError(f"Narration cue {index} has no positive duration")
-        captions.append((offset, end, "\n".join(textwrap.wrap(line, width=28))))
+        captions.append((offset, end, "\n".join(textwrap.wrap(line, width=26))))
         audio_inputs.append(f"file '{wav}'")
         offset = end
 

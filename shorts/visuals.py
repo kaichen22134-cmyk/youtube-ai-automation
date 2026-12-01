@@ -9,6 +9,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 SIZE = (360, 640)
 PALETTES = {
+    "Kitchen": ("#301b16", "#ffbb80", "#704638"),
+    "Nature": ("#162b23", "#a5eb95", "#416452"),
+    "Design": ("#261c35", "#ffaaec", "#59476e"),
+    "Movement": ("#142a40", "#8cddff", "#38596d"),
     "Focus": ("#101f2d", "#5cf2bf", "#314958"),
     "Learning": ("#251f3b", "#efaaec", "#51446b"),
     "Planning": ("#13283a", "#70d9ff", "#32536b"),
@@ -42,6 +46,24 @@ def diagram(draw, topic, method, scene, p, accent, muted):
                          fill=accent if left == 191 else muted)
             draw.polygon([(left + 4, 357), (left + 36, 309), (left + 82, 357)], fill=muted)
         draw.line((172, 310, 188, 310), fill=accent, width=3)
+    elif topic in {"Kitchen", "Nature", "Design", "Movement"}:
+        # Draw two competing examples and move only the active object.
+        for index, left in enumerate((73, 195)):
+            lift = round(18 * action) if index == (scene + method) % 2 else 0
+            y = 300 - lift
+            draw.rounded_rectangle((left, 258, left + 91, 365), 8, outline=muted, width=3)
+            if topic == "Kitchen":
+                draw.ellipse((left + 11, y + 25, left + 80, y + 46), fill=muted)
+                draw.ellipse((left + 21, y + 4, left + 70, y + 29), fill=accent)
+            elif topic == "Nature":
+                draw.line((left + 43, 347, left + 58, y - 12), fill=accent, width=3)
+                draw.ellipse((left + 24, y - 10, left + 63, y + 13), outline=accent, width=3)
+            elif topic == "Design":
+                draw.polygon(((left + 14, y + 40), (left + 44, y), (left + 75, y + 40)), fill=accent)
+            else:
+                x = left + 21 + round(16 * action)
+                draw.line((left + 15, 345, left + 76, 345), fill=muted, width=3)
+                draw.ellipse((x, y + 12, x + 28, y + 40), outline=accent, width=4)
     else:
         for index in range(3):
             x = 82 + index * 73

@@ -1,6 +1,7 @@
 """Command-line entry points for demo production and the 30-day trial."""
 
 import argparse
+from collections import Counter
 from datetime import date, datetime, timedelta
 import hashlib
 import json
@@ -107,8 +108,8 @@ def observe_growth(evidence, previous):
 
 def rank_topics(evidence, state):
     ranking = []
-    for topic in TOPICS:
-        rows = sorted(evidence[topic.name], key=lambda row: row["views_per_day"], reverse=True)
+    for name in (*[topic.name for topic in TOPICS], youtube.OPEN_DISCOVERY):
+        rows = sorted(evidence.get(name, []), key=lambda row: row["views_per_day"], reverse=True)
         pace = statistics.median([row["views_per_day"] for row in rows[:5]]) if rows else 0
         competition = sum(row["views_per_day"] >= 1000 for row in rows)
         changes = [row["observed_growth_per_day"] for row in rows if "observed_growth_per_day" in row]
@@ -116,7 +117,7 @@ def rank_topics(evidence, state):
         feedback = []
         retention = []
         for entry in state["uploads"].values():
-            if entry["topic"] != topic.name or "video_id" not in entry:
+            if entry["topic"] != name or "video_id" not in entry:
                 continue
             # Compare fixed-age observations to avoid favoring older uploads.
             for day, snapshot in sorted(state["metrics"].items(), reverse=True):
@@ -136,22 +137,28 @@ def rank_topics(evidence, state):
         trend = math.log10(1 + growth) if growth is not None else math.log10(1 + pace)
         score = 0.65 * trend + 0.35 * math.log10(1 + pace) - math.log10(1 + competition) / 2 + bonus
         ranking.append({
-            "topic": topic.name, "score": round(score, 4), "sample_count": len(rows),
+            "topic": name, "score": round(score, 4), "sample_count": len(rows),
             "top_five_median_views_per_day": pace, "competition_count": competition,
             "observed_growth_per_day": growth, "growth_sample_count": len(changes),
             "performance_bonus": round(bonus, 4), "sources": rows,
         })
-    return sorted(ranking, key=lambda row: (-row["score"], row["topic"]))
+    broad = ranking.pop()
+    broad["category_counts"] = dict(Counter(row.get("category_id", "unknown") for row in broad["sources"]))
+    return sorted(ranking, key=lambda row: (-row["score"], row["topic"])) + [broad]
 
 
 def select_lessons(ranking, uploads):
     topics = {topic.name: topic for topic in TOPICS}
     lessons = []
     for row in ranking:
-        topic = topics[row["topic"]]
+        topic = topics.get(row["topic"])
+        if topic is None:
+            continue
         for ordinal in range(len(topic.methods) * len(topic.examples)):
             lesson = lesson_for(topic, ordinal)
             if lesson["id"] not in uploads:
+                lesson["research_basis"] = "matched_candidates" if row["sample_count"] else "editorial_fallback"
+                lesson["matched_candidate_count"] = row["sample_count"]
                 lessons.append(lesson)
                 break
         if len(lessons) == DAILY_UPLOAD_LIMIT:
@@ -178,7 +185,7 @@ def demo(output, live_research=False):
         write_json(output / "research.json", ranking)
         lessons = select_lessons(ranking, {})
     else:
-        lessons = [lesson_for(TOPICS[0], 0), lesson_for(TOPICS[-1], 0)]
+        lessons = [lesson_for(TOPICS[0], 0), lesson_for(next(topic for topic in TOPICS if topic.name == "Photography"), 0)]
     receipts = []
     for lesson in lessons:
         video = produce(lesson, output)
@@ -302,6 +309,7 @@ def upload(state_path, output, run_id):
         try:
             video_id = youtube.upload_private(video, lesson, token)
         except youtube.APIError:
+            logging.warning("Transfer for %s was not confirmed; reservation retained for reconciliation", lesson_id)
             report(state, output, day=day)
             raise
         entry.update(status="uploaded", video_id=video_id)
@@ -348,10 +356,10 @@ def report(state, output, *, day=None, batch_size=None):
         video = entry.get("video_id")
         observations = [(day, snapshot[video]) for day, snapshot in sorted(state["metrics"].items())
                         if video in snapshot]
-        day = observations[-1][0] if observations else "—"
+        observed_day = observations[-1][0] if observations else "—"
         values = latest.get(video, {})
         result = f"https://www.youtube.com/watch?v={video}" if video else f"{lesson} ({entry['status']})"
-        lines.append(f"| {entry['day']} | {entry['topic']} | {result} | {day} | "
+        lines.append(f"| {entry['day']} | {entry['topic']} | {result} | {observed_day} | "
                      + " | ".join(str(values.get(name, "—"))
                                   for name in labels) + " |")
 
@@ -365,6 +373,13 @@ def report(state, output, *, day=None, batch_size=None):
                          f"{row.get('growth_sample_count', '—')} | {row['competition_count']} | {row['performance_bonus']} |")
     output.mkdir(parents=True, exist_ok=True)
     (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    batch = state.get("batch", {})
+    write_json(output / "upload-results.json", {
+        "run": batch.get("run"),
+        "taipei_date": day.isoformat(),
+        "results": [{"lesson": lesson, "status": entries[lesson]["status"]}
+                    for lesson in batch.get("lessons", [])],
+    })
 
 
 def main():

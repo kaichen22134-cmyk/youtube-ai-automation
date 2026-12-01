@@ -72,6 +72,30 @@ TOPICS = (
         ("Leave useful space", "Take one centered photo and another with room on one side.",
          "Look at both photos at thumbnail size and check where your eye lands first."),
     )),
+    Topic("Kitchen", "", ("mixing a dressing", "arranging a snack", "preparing a sandwich"), (
+        ("Test the texture", "Set out two small samples. Spread one thinly and leave the other in a mound.",
+         "Tilt the plates and compare how far each portion moves."),
+        ("Build two bites", "Keep the ingredients the same and change the order in one bite.",
+         "Take one bite of each and note which ingredient you notice first."),
+    )),
+    Topic("Nature", "", ("observing a houseplant", "looking at a branch", "checking a garden path"), (
+        ("Make a shadow map", "Trace where the light ends without moving the object.",
+         "Return later and mark the new edge next to the original line."),
+        ("Look at two scales", "Sketch the whole shape, then draw one tiny detail next to it.",
+         "Circle a pattern that appears in both sketches."),
+    )),
+    Topic("Design", "", ("designing a poster", "sketching a menu", "making a cover"), (
+        ("Test the silhouette", "Draw two bold thumbnail shapes and hide all the tiny details.",
+         "Step back and see which shape reads faster."),
+        ("Change the hierarchy", "Make two versions with the same words but a different largest line.",
+         "Show them separately and ask which line someone read first."),
+    )),
+    Topic("Movement", "", ("practicing a ball drill", "learning a dance step", "rehearsing a warmup"), (
+        ("Mark your rhythm", "Tap the same short pattern twice, first slow and then at your usual speed.",
+         "Count whether the last tap lands where you expected."),
+        ("Isolate one move", "Practice one small part slowly, then try it inside the whole sequence.",
+         "Notice which part changes when you put the move back into context."),
+    )),
 )
 
 
@@ -99,34 +123,50 @@ def lesson_for(topic, ordinal):
 # Original hooks and takeaway prompts, in the same order as the methods above.
 ANGLES = {
     "Focus": (
-        ("How often do you reach?", "Move the phone", "Compare the urge with the number of times you actually picked it up."),
-        ("Catch that stray thought.", "Park the thought", "Your note is a place to return to when the task is done."),
-        ("Stuck? Shrink the task.", "Two minutes", "Save the step that got you moving as your cue for next time."),
+        ("Phone in reach?", "Move the phone", "Compare the urge with the number of times you actually picked it up."),
+        ("Catch that thought.", "Park the thought", "Your note is a place to return to when the task is done."),
+        ("Stuck? Start smaller.", "Two minutes", "Save the step that got you moving as your cue for next time."),
     ),
     "Learning": (
-        ("Can you say three facts?", "Close the page", "Use the missing fact as tomorrow's first practice question."),
-        ("Try the question backwards.", "Reverse the prompt", "Start tomorrow with the direction that was harder."),
-        ("Could you invent an example?", "Find the mismatch", "Keep a corrected example next to the idea in your notes."),
+        ("Recall three facts.", "Close the page", "Use the missing fact as tomorrow's first practice question."),
+        ("Ask it backwards.", "Reverse the prompt", "Start tomorrow with the direction that was harder."),
+        ("Invent one example.", "Find the mismatch", "Keep a corrected example next to the idea in your notes."),
     ),
     "Planning": (
-        ("What does done look like?", "Work backward", "Put a real starting time next to that first step."),
-        ("What is holding you up?", "Find the blocker", "Keep a short list of what you can finish while you wait."),
-        ("When is it enough?", "Set your finish line", "Use the result to decide whether the time limit was realistic."),
+        ("Define done first.", "Work backward", "Put a real starting time next to that first step."),
+        ("Find the blocker.", "Find the blocker", "Keep a short list of what you can finish while you wait."),
+        ("When is enough?", "Set your finish line", "Use the result to decide whether the time limit was realistic."),
     ),
     "Writing": (
-        ("Could the reader act now?", "Move the action up", "Ask someone what they would do after reading the first two lines."),
-        ("Can you picture this?", "Swap in one detail", "Keep the detail that creates the clearest picture for your reader."),
-        ("Does your draft jump?", "Read the first lines", "Read the new transition aloud to check how the ideas connect."),
+        ("Move the action.", "Move the action up", "Ask someone what they would do after reading the first two lines."),
+        ("Picture this.", "Swap in one detail", "Keep the detail that creates the clearest picture for your reader."),
+        ("Does it jump?", "Read the first lines", "Read the new transition aloud to check how the ideas connect."),
     ),
     "Organization": (
-        ("Why is that so far away?", "Give it a home", "If you still leave it elsewhere, notice where it naturally lands."),
-        ("Where should this go?", "Try a holding tray", "Give the tray a review time so it does not become a permanent pile."),
-        ("Would someone find it?", "Label the group", "Ask someone to point to the right spot using only the label."),
+        ("Too far away?", "Give it a home", "If you still leave it elsewhere, notice where it naturally lands."),
+        ("Where's its home?", "Try a holding tray", "Give the tray a review time so it does not become a permanent pile."),
+        ("Could you find it?", "Label the group", "Ask someone to point to the right spot using only the label."),
+    ),
+    "Kitchen": (
+        ("Will it slide?", "Tilt the plates", "Keep the texture that suits how you want to serve it."),
+        ("Swap the layers.", "Change the order", "Use the order that makes the flavor you want easiest to notice."),
+    ),
+    "Nature": (
+        ("Watch that shadow.", "Trace the edge", "Write the two observation times beside your lines."),
+        ("Look much closer.", "Draw the detail", "Use the two drawings to show someone the pattern you spotted."),
+    ),
+    "Design": (
+        ("Hide the details.", "Compare the shapes", "Develop the thumbnail you can still recognize from far away."),
+        ("What reads first?", "Swap the emphasis", "Make the first line support what your reader needs to know."),
+    ),
+    "Movement": (
+        ("Hear that rhythm?", "Mark the beat", "Slow down until the last beat lands consistently."),
+        ("Split the move.", "Practice one piece", "Repeat the short part before trying the full sequence again."),
     ),
     "Photography": (
-        ("One subject. Two angles.", "Move the camera", "Save both frames side by side so you can see what moved behind the subject."),
-        ("Turn the light sideways.", "Compare the shadows", "Look closely at the edges to see where the shape separates from the background."),
-        ("Where does your eye go?", "Leave some room", "Try the crop both ways before deciding which space belongs in the frame."),
+        ("Try two angles.", "Move the camera", "Save both frames side by side so you can see what moved behind the subject."),
+        ("Turn the light.", "Compare the shadows", "Look closely at the edges to see where the shape separates from the background."),
+        ("Where'd you look?", "Leave some room", "Try the crop both ways before deciding which space belongs in the frame."),
     ),
 }
 
@@ -163,6 +203,14 @@ DETAILS = {
         "Clear just one section of your craft shelf.",
         "Choose one corner of the counter near where you cook.",
     ),
+    "Kitchen": ("Mix a small spoonful of dressing.", "Split a small snack into two portions.",
+                "Set aside ingredients for two small sandwich bites."),
+    "Nature": ("Pick a leaf near a window.", "Look at a branch from a spot you can return to.",
+               "Choose one patch of the path to observe."),
+    "Design": ("Start with the main message of your poster.", "Choose three items from your menu.",
+               "Pick a title and one simple shape for your cover."),
+    "Movement": ("Choose a simple pattern you can do comfortably.", "Choose one short part of a dance.",
+                 "Pick a low effort motion from your usual warmup."),
     "Photography": (
         "Put a houseplant beside a bright window.",
         "Set a closed book upright on a table.",
