@@ -60,7 +60,7 @@ python3 -m unittest discover -s tests -p render_regression.py -v
 | --- | --- | --- |
 | `demo` | 保留兩個勾選欄空白，無需 Secrets | 兩部離線影片與模擬上傳 |
 | `research` | 保留兩個勾選欄空白，先設定 API key | 真實搜尋資料、兩部影片與模擬上傳 |
-| `trial` | 勾選 `confirm_private`，僅首輪再勾選 `initialize_trial`，先設定全部 Secrets | 每個台北日期最多兩次私人上傳。完成後至 YouTube Studio 確認頻道及私人狀態 |
+| `trial` | 勾選 `confirm_private`，先設定全部 Secrets 並確認免費條件 | 每個台北日期最多兩次私人上傳。完成後至 YouTube Studio 確認頻道及私人狀態 |
 
 工作流程預設只有手動觸發。跨過第 30 天後再次手動執行 `trial` 會更新成效及結案報告，沒有新影片會上傳。
 
@@ -75,10 +75,10 @@ Google 規定，自 **2020 年 7 月 28 日後**建立且未通過審查的 API 
 
 ## 題材、紀錄與 30 天報告
 
-- 在六類英文教學題材搜尋近 14 日影片，每類最多 20 筆，另以 `videos.list` 取得真實觀看數、發布時間、長度及來源。YouTube Data API 的 `videoDuration=short` 是長度篩選。再以 180 秒上限縮小候選，但資料無法可靠判定是否真為直式 Shorts，因此 `research.json` 的結果一律視為候選樣本。流程只讀取統計與中繼資料。
+- 先搜尋近 14 日最多 50 筆，不帶題材關鍵字或類別篩選，再取六組既有教案的補充樣本，每組最多 20 筆。另以 `videos.list` 取得真實觀看數、發布時間、長度及來源。YouTube Data API 的 `videoDuration=short` 是長度篩選。再以 180 秒上限縮小候選，但資料無法可靠判定是否真為直式 Shorts，因此 `research.json` 的結果一律視為候選樣本。流程只讀取統計與中繼資料。
 - 同一候選相隔 6 小時至 7 天取得兩次觀看數時，以差值除以時間得到觀測期間的日成長。缺少可比的前次觀測時，用發布以來的觀看速度作為估計，並以樣本中估計每日觀看至少 1,000 的筆數代表競爭程度。兩種值各自記錄在 `research.json`。只用於內部選題；缺少可比資料時不會填入虛構值。
 - 選題回饋採同一影片上架後第 2 至 4 天的有效資料，將觀看及互動加入有限幅度的加分。可讀到平均觀看時間時也納入。私人流量、樣本不足、統計延遲和 0 觀看都會影響可比較性。
-- 六類題材共提供 72 個方法與情境組合。每天優先挑選兩個不同題材、避開已在狀態檔保留的腳本 ID，並產生標題、描述和標籤。這些腳本是固定教案的原創組合，部分方法會在不同情境重複使用。
+- 目前有十類共 96 個原創教案組合。不限題材的候選保留在 `Open discovery`，並附 YouTube 類別分布。可對應到原創教案的候選才參與該題材排名。每天最多選兩個不同題材，保留既有腳本 ID 去重，產生英文影片、標題、描述和標籤。沒有對應樣本時才使用教案備案，影片中繼資料會標示 `editorial_fallback`。
 - 私人試營運以首次成功儲存狀態的台北日期起算。第 1 至 30 天可產片，漏跑日期不會補發，第 31 天起可手動拉取最後一份統計並生成結案報告。查看該次執行的 `shorts-review-*` 內的 `report.md`。報告列出試營運天數、私人影片數、待核對項目、最新觀看／按讚／留言及題材分析。API 未回傳欄位會顯示「—」。
 - 流程按頻道、試營運 UUID、腳本 ID 與成品雜湊追蹤，每次上傳先儲存 checkpoint。讀取類 API 遇到暫時錯誤會有限次退避重試。影音傳輸的結果若因連線中斷無法確認，當天的保留名額仍有效，重跑時不會重送該批。後續執行會讀取頻道最近 50 支影片，依描述中的試營運識別碼核對待處理項目。若仍待核對，請在 YouTube Studio 檢查同一識別碼及頻道狀態。
 - `shorts-trend-*` 是供下次比對的公開候選觀看數快照，最多保留 7 天。
@@ -86,23 +86,22 @@ Google 規定，自 **2020 年 7 月 28 日後**建立且未通過審查的 API 
 
 ## 觀看時間、排程與緊急停止
 
-**觀看時間。** 原有 Secret 可繼續記錄 Data API 的觀看、按讚和留言。要加上估計觀看分鐘與平均觀看秒數，請先確認儲存庫為**私人**，以免把私人頻道的分析成品暴露給公開儲存庫讀者。然後在既有 Google Cloud 專案啟用 **YouTube Analytics API**，用已下載的程式在自己的電腦再次授權：
+**觀看時間。** 這個免費工作流程只在已確認為公開的儲存庫執行，會繼續收集現有 Data API 的觀看、按讚和留言。私人頻道的觀看時間 Analytics 不會在公開儲存庫執行。
 
-```powershell
-py -3 -m shorts.authorize --analytics
-```
+**排程準備完成，預設關閉。** 台北時間每天 **09:00**（UTC 01:00），目前 cron 是註解。審查 PR 並確認免費條件後：
 
-選擇原頻道，依前面的方式更新相同的 `YOUTUBE_REFRESH_TOKEN`，在 **Settings → Secrets and variables → Actions → Variables** 新增 `SHORTS_ANALYTICS_ENABLED=true`，再手動執行 `trial`。Analytics 報表按美西日期查詢，資料可能延遲或未回傳私人影片的觀看時間。報告顯示實收值，缺值顯示「—」；遇到權限不足或 API 暫時不可用仍可使用 Data API 的數字。 [YouTube Analytics 查詢](https://developers.google.com/youtube/analytics/reference/reports/query) · [成效欄位](https://developers.google.com/youtube/analytics/metrics)
+1. 用 GitHub 帳號確認這個專案仍使用公開儲存庫和標準 Linux runner。到 Billing 核對共用儲存用量與適用的超額停用設定，再到 Google Cloud Console 核對 YouTube Data API 的免費配額及剩餘量。
+2. 到 **Settings → Secrets and variables → Actions → Variables** 新增 `SHORTS_FREE_CONFIRMED_UNTIL`，值填已確認有效的最後一個台北日期（`YYYY-MM-DD`，至多比當天晚 30 日）。工作流程無權查詢帳號帳單或 Google 即時餘額，此值表示管理者已核對。評估不足、逾期或服務限制時停止，無需購買額度。
+3. 要正式啟用時，再透過審查解除兩行 cron 註解，並設定 `SHORTS_SCHEDULE_ENABLED=true`。GitHub 排程可能延遲。找不到原始帳本時會停止，工作流程已移除初始化選項。第 30 天後只做結案統計，同日重跑及漏跑均不補發。
+4. 在 Actions 的 **Summary** 看各步驟結果。產片日的 `shorts-review-*` 包含研究報告、影片、字幕、描述與標籤、`upload-results.json` 和 `run-status.json`。摘要仍會顯示免費檢查失敗，即使當天沒有成品。
 
-**排程預設關閉。** 已準備台北時間每天 **09:17** 的 cron（UTC 01:17），目前保留為註解。日後經核准才解除兩行 cron 註解，並設定 Repository Variable `SHORTS_SCHEDULE_ENABLED=true`。排程沿用已存在的私人試營運帳本，按原起始日至第 30 天每天最多保留兩個不同題材；沒有帳本就停止並要求手動初始化。第 31 天起只做結案統計，已結案的排程略過製片與 API 讀取。同日重跑與漏跑都不補發。
-
-**看到 `Reserved 0` 時。** 到執行紀錄的 **Prepare videos and reserve upload IDs** 看原因、今日已確認上傳、已占名額、剩餘可用名額和下一個可上傳時間。`report.md` 也會顯示這些欄位。每日以台北午夜（UTC 16:00）重新計算，保留中與待核對的影片也占名額。同日已有批次就不會補發。跨過午夜的舊批次會停止傳送尚未開始的影片。若明天仍在 30 天試營運內，可在台北時間 00:00 後手動執行 `trial`，勾選 `confirm_private` 並保持 `initialize_trial` 未勾選。
+**看到 `Reserved 0` 時。** 到執行紀錄的 **Prepare videos and reserve upload IDs** 看原因、今日已確認上傳、已占名額、剩餘可用名額和下一個可上傳時間。`report.md` 也會顯示這些欄位。每日以台北午夜（UTC 16:00）重新計算，保留中與待核對的影片也占名額。同日已有批次就不會補發。跨過午夜的舊批次會停止傳送尚未開始的影片。若明天仍在 30 天試營運內，可在台北時間 00:00 後手動執行 `trial`，勾選 `confirm_private`。
 
 **緊急停止。** 設定 Repository Variable `SHORTS_EMERGENCY_STOP=true` 會阻擋新的私人試營運請求。若這時已經有工作在跑，請到 **Actions → 執行紀錄 → Cancel workflow** 取消；若影片已傳到 YouTube，請在 Studio 核對。保留最新的試營運帳本供後續核對。
 
 ## 影片素材與免費語音評估
 
-畫面使用程式自行繪製的圖形、圖解、移動物件與場景轉場，無外部影片、圖片或音樂。英文口白從短鉤子開始，分段控制語速和停頓並做音量正規化，燒錄第一幕的重點字幕。Flite 在 GitHub runner 內運行，音色仍為合成語音，沒有按字數收費的外部請求。 [Flite 授權](https://github.com/festvox/flite/blob/master/COPYING) · [DejaVu 字型授權](https://dejavu-fonts.github.io/License.html)
+畫面使用程式自行繪製的圖形、圖解、移動物件與場景轉場，無外部影片、圖片或音樂。英文口白從短鉤子開始，控制開頭兩秒內完成短鉤子，分段調速、縮短字幕行並做音量正規化，燒錄第一幕的重點字幕。Flite 在 GitHub runner 內運行，音色仍為合成語音，沒有按字數收費的外部請求。 [Flite 授權](https://github.com/festvox/flite/blob/master/COPYING) · [DejaVu 字型授權](https://dejavu-fonts.github.io/License.html)
 
 - **Azure Speech F0** 有免費用量，實際可用的聲音、區域、產品條款和資源類型要以帳戶頁面為準。需要另建雲端資源並確認 F0，可評估音質但本版未接入。 [Azure Speech 價格](https://azure.microsoft.com/pricing/details/speech/)
 - **Google Cloud Text-to-Speech** 有方案內免費用量，服務需啟用帳單，超出範圍可能付費。本版不啟用這個服務。 [Google 語音定價](https://cloud.google.com/text-to-speech/pricing)
@@ -110,5 +109,5 @@ py -3 -m shorts.authorize --analytics
 ## 免費額度與限制
 
 - GitHub 標準 runner 在公開儲存庫免費。查核 GitHub 官方文件後，GitHub Free 私人儲存庫的方案內額度為每月 **500 MB Actions artifact 儲存空間**。執行用量表以 **US$12** 免費額度表達時，標準 Linux 依 **US$0.006／分鐘** 計，相當於 **2,000 Linux 分鐘**。額度與帳號或組織其他工作共用，以帳單頁面顯示為準。[GitHub Actions 計費與額度](https://docs.github.com/en/billing/concepts/product-billing/github-actions) · [runner 費率](https://docs.github.com/en/billing/reference/actions-runner-pricing)
-- 本工作每次上限 15 分鐘，30 次產片加 1 次報告的保守上界為 **465 Linux 分鐘**，另計手動測試與重跑。新版單支樣片小於 0.6 MB。成品上傳前會計算此儲存庫內尚未過期的成品總量，預計超過 100 MiB 時略過預覽成品；試營運帳本仍另外儲存。此檢查只涵蓋這個儲存庫與 GitHub API 的儲存快照。為維持零額外成本，確認帳號尚有可用額度，並在 GitHub 帳單設定啟用適用的用量超額停止政策。GitHub 排程可能延遲，只在預設分支執行，公開儲存庫 60 天無活動可能停用排程。[GitHub Actions 限制](https://docs.github.com/en/actions/reference/limits) · [事件與排程限制](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
-- 產片日一般執行六次 `search.list`、最多三次取得搜尋結果的 `videos.list`，以及最多兩次 `videos.insert`；另有頻道、核對及統計請求。啟用 Analytics 後，每次至多另外兩筆 Analytics 查詢（每批最多 50 支，免重試）。暫時錯誤重試、手動執行和其他應用會增加 API 用量。Google 專案適用的配額以 Google Cloud Console 為準，無需購買服務或啟用付費生成 API。YouTube 未通過審查的部分 API 專案有上傳隱私限制，本流程固定使用私人。私人影片成效只供流程試營運參考。[YouTube 配額表](https://developers.google.com/youtube/v3/determine_quota_cost) · [YouTube 上傳 API](https://developers.google.com/youtube/v3/docs/videos/insert)
+- 執行前會確認公開儲存庫、免費條件確認期限，以及 100 MiB 專案內成品門檻（預留 5 MiB）。本工作每次上限 15 分鐘，30 次產片加 1 次報告的保守上界為 **465 Linux 分鐘**，另計手動測試與重跑。新版單支樣片小於 0.6 MB。成品上傳前會計算此儲存庫內尚未過期的成品總量，預計超過 100 MiB 時略過預覽成品；試營運帳本仍另外儲存。此檢查只涵蓋這個儲存庫與 GitHub API 的儲存快照。為維持零額外成本，確認帳號尚有可用額度，並在 GitHub 帳單設定啟用適用的用量超額停止政策。GitHub 排程可能延遲，只在預設分支執行，公開儲存庫 60 天無活動可能停用排程。[GitHub Actions 限制](https://docs.github.com/en/actions/reference/limits) · [事件與排程限制](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+- 產片日一般執行七次 `search.list`、最多四次取得搜尋結果的 `videos.list`，以及最多兩次 `videos.insert`；另有頻道、核對及統計請求。啟用 Analytics 後，每次至多另外兩筆 Analytics 查詢（每批最多 50 支，免重試）。暫時錯誤重試、手動執行和其他應用會增加 API 用量。Google 專案適用的配額以 Google Cloud Console 為準，無需購買服務或啟用付費生成 API。YouTube 未通過審查的部分 API 專案有上傳隱私限制，本流程固定使用私人。私人影片成效只供流程試營運參考。[YouTube 配額表](https://developers.google.com/youtube/v3/determine_quota_cost) · [YouTube 上傳 API](https://developers.google.com/youtube/v3/docs/videos/insert)

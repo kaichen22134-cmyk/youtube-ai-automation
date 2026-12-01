@@ -4,7 +4,7 @@ on:
   # Dormant: activate only after approval by uncommenting these two lines
   # and setting the repository variable SHORTS_SCHEDULE_ENABLED=true.
   # schedule:
-  #   - cron: '17 1 * * *'
+  #   - cron: '0 1 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -16,14 +16,14 @@ on:
         description: "Allow real private uploads in trial mode"
         type: boolean
         default: false
-      initialize_trial:
-        description: "Initialize a new trial only if there is no saved state"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
   actions: read
+
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: youtube-shorts-trial
@@ -32,16 +32,16 @@ concurrency:
 jobs:
   shorts:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      toJSON(github.event.repository.private) == 'false' &&
+      (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'schedule' && vars.SHORTS_SCHEDULE_ENABLED == 'true' &&
-      vars.SHORTS_EMERGENCY_STOP != 'true')
+      vars.SHORTS_EMERGENCY_STOP != 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
       MODE: ${{ github.event_name == 'schedule' && 'trial' || inputs.mode }}
       CONFIRM_PRIVATE: ${{ github.event_name == 'schedule' || inputs.confirm_private }}
-      INITIALIZE_TRIAL: ${{ github.event_name == 'workflow_dispatch' && inputs.initialize_trial }}
       SHORTS_EMERGENCY_STOP: ${{ vars.SHORTS_EMERGENCY_STOP }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
@@ -49,6 +49,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check mode
+        id: mode_gate
         run: |
           if [[ "$MODE" == trial && "$SHORTS_EMERGENCY_STOP" == true ]]; then
             echo "Private uploads have been paused."
@@ -60,6 +61,26 @@ jobs:
           fi
           if [[ "$MODE" != demo && "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
             echo "Run API-enabled modes on the default branch."
+            exit 1
+          fi
+      - name: Confirm free execution
+        id: free_gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHORTS_FREE_CONFIRMED_UNTIL: ${{ vars.SHORTS_FREE_CONFIRMED_UNTIL }}
+        run: |
+          if ! visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility'); then
+            echo "::error::FREE_GITHUB_UNCONFIRMED: unable to verify repository visibility."
+            exit 1
+          fi
+          REPO_VISIBILITY="$visibility" /usr/bin/python3 -m shorts.cost
+          if ! active=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" |
+            jq -e '[.[].artifacts[] | select(.expired == false) | .size_in_bytes] | add // 0'); then
+            echo "::error::FREE_STORAGE_UNCONFIRMED: unable to confirm artifact usage."
+            exit 1
+          fi
+          if (( active + 5 * 1024 * 1024 > 100 * 1024 * 1024 )); then
+            echo "::error::FREE_STORAGE_LIMIT: insufficient room under the 100 MiB repository limit."
             exit 1
           fi
       - name: Restore trial state
@@ -104,8 +125,8 @@ jobs:
                 echo "::warning::Candidate baseline unavailable; using publication-age estimates."
               fi
             fi
-          elif [[ "$INITIALIZE_TRIAL" != true ]]; then
-            echo "Saved trial state is missing. Restore a verified copy or explicitly initialize a new trial."
+          else
+            echo "::error::TRIAL_LEDGER_MISSING: restore the existing ledger before continuing."
             exit 1
           fi
       - name: Install media tools
@@ -122,6 +143,7 @@ jobs:
           /usr/bin/python3 -m shorts demo
           for video in output/*/short.mp4; do /usr/bin/python3 -m shorts.verify "$video"; done
       - name: Search with YouTube Data API and simulate uploads
+        id: research
         if: env.MODE == 'research'
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
@@ -132,17 +154,14 @@ jobs:
         if: env.MODE == 'trial' && steps.restore.outputs.closed != 'true'
         id: prepare
         env:
-          SHORTS_ANALYTICS_ENABLED: ${{ github.event.repository.private && vars.SHORTS_ANALYTICS_ENABLED == 'true' }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
         run: |
-          args=()
-          if [[ "$INITIALIZE_TRIAL" == true ]]; then args+=(--initialize); fi
           previous=""
           if [[ -f state/candidates.json ]]; then previous=$(sha256sum state/candidates.json); fi
-          /usr/bin/python3 -m shorts prepare --run-id "$RUN_ID" "${args[@]}"
+          /usr/bin/python3 -m shorts prepare --run-id "$RUN_ID"
           if [[ -f state/candidates.json && "$(sha256sum state/candidates.json)" != "$previous" ]]; then
             echo "trend_updated=true" >> "$GITHUB_OUTPUT"
           fi
@@ -168,6 +187,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload private videos
+        id: transfer
         if: env.MODE == 'trial' && steps.checkpoint.outcome == 'success'
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
@@ -175,6 +195,7 @@ jobs:
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
         run: /usr/bin/python3 -m shorts upload --run-id "$RUN_ID"
       - name: Persist trial results
+        id: persist
         if: always() && env.MODE == 'trial' && steps.checkpoint.outcome == 'success'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -182,8 +203,34 @@ jobs:
           path: state/trial.json
           if-no-files-found: error
           retention-days: 35
+      - name: Summarize execution
+        if: always()
+        env:
+          RUN_STATUS: ${{ job.status }}
+          FREE_GATE: ${{ steps.free_gate.outcome }}
+          RESTORE_STATUS: ${{ steps.restore.outcome }}
+          RESEARCH_STATUS: ${{ steps.research.outcome }}
+          PREPARE_STATUS: ${{ steps.prepare.outcome }}
+          UPLOAD_STATUS: ${{ steps.transfer.outcome }}
+          LEDGER_STATUS: ${{ steps.persist.outcome }}
+        run: |
+          {
+            echo "## Shorts trial execution"
+            printf 'Taipei date: %s\n\n' "$(TZ=Asia/Taipei date +%F)"
+            printf '%s\n' "- Mode: $MODE" "- Status before preview archiving: $RUN_STATUS" \
+              "- Free-use check: $FREE_GATE" "- Ledger restore: $RESTORE_STATUS" \
+              "- Research-only step: $RESEARCH_STATUS" "- Trial preparation: $PREPARE_STATUS" \
+              "- Upload step: $UPLOAD_STATUS" "- Ledger persisted: $LEDGER_STATUS"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$FREE_GATE" != success ]]; then exit 0; fi
+          mkdir -p output
+          jq -n --arg mode "$MODE" --arg status "$RUN_STATUS" --arg ledger "$LEDGER_STATUS" \
+            --arg prepare "$PREPARE_STATUS" --arg upload "$UPLOAD_STATUS" \
+            --arg taipei_date "$(TZ=Asia/Taipei date +%F)" \
+            '{mode:$mode, status_before_preview_archive:$status, taipei_date:$taipei_date,
+              prepare_step:$prepare, upload_step:$upload, ledger_step:$ledger}' > output/run-status.json
       - name: Check review artifact budget
-        if: "!cancelled()"
+        if: "!cancelled() && steps.free_gate.outcome == 'success' && steps.restore.outputs.closed != 'true' && steps.mode_gate.outcome == 'success'"
         id: review_budget
         env:
           GH_TOKEN: ${{ github.token }}
