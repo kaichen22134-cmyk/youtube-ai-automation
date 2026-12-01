@@ -72,25 +72,25 @@ TOPICS = (
         ("Leave useful space", "Take one centered photo and another with room on one side.",
          "Look at both photos at thumbnail size and check where your eye lands first."),
     )),
-    Topic("Kitchen", "", ("mixing a dressing", "arranging a snack", "preparing a sandwich"), (
+    Topic("Kitchen", "recipe kitchen tips", ("mixing a dressing", "arranging a snack", "preparing a sandwich"), (
         ("Test the texture", "Set out two small samples. Spread one thinly and leave the other in a mound.",
          "Tilt the plates and compare how far each portion moves."),
         ("Build two bites", "Keep the ingredients the same and change the order in one bite.",
          "Take one bite of each and note which ingredient you notice first."),
     )),
-    Topic("Nature", "", ("observing a houseplant", "looking at a branch", "checking a garden path"), (
+    Topic("Nature", "plant nature observations", ("observing a houseplant", "looking at a branch", "checking a garden path"), (
         ("Make a shadow map", "Trace where the light ends without moving the object.",
          "Return later and mark the new edge next to the original line."),
         ("Look at two scales", "Sketch the whole shape, then draw one tiny detail next to it.",
          "Circle a pattern that appears in both sketches."),
     )),
-    Topic("Design", "", ("designing a poster", "sketching a menu", "making a cover"), (
+    Topic("Design", "design sketch tips", ("designing a poster", "sketching a menu", "making a cover"), (
         ("Test the silhouette", "Draw two bold thumbnail shapes and hide all the tiny details.",
          "Step back and see which shape reads faster."),
         ("Change the hierarchy", "Make two versions with the same words but a different largest line.",
          "Show them separately and ask which line someone read first."),
     )),
-    Topic("Movement", "", ("practicing a ball drill", "learning a dance step", "rehearsing a warmup"), (
+    Topic("Movement", "sports training drills", ("practicing a ball drill", "learning a dance step", "rehearsing a warmup"), (
         ("Mark your rhythm", "Tap the same short pattern twice, first slow and then at your usual speed.",
          "Count whether the last tap lands where you expected."),
         ("Isolate one move", "Practice one small part slowly, then try it inside the whole sequence.",
@@ -106,15 +106,18 @@ def lesson_for(topic, ordinal):
     example = topic.examples[situation]
     example_detail = DETAILS[topic.name][situation]
     hook, emphasis, payoff = ANGLES[topic.name][method_index]
+    payoff = f"{payoff} {CLOSING_PROMPTS[topic.name]}"
+    title_hook = hook.rstrip(".?")
     return {
         "id": f"{topic.name.lower()}-{ordinal + 1:02}",
         "topic": topic.name,
         "method_index": method_index,
-        "title": f"{method} while {example}",
+        "method": method,
+        "title": f"{title_hook} | {method}: {example}",
         "headline": hook,
         "beats": ["THE QUESTION", emphasis.upper(), "COMPARE", "KEEP WHAT WORKS"],
         "script": [hook, f"{example_detail} {action}", check, payoff],
-        "summary": f"A quick {topic.name.lower()} experiment for {example}. {action} {check}",
+        "summary": f"{hook} Try this while {example}. {action} {check} Share what changed for you.",
         "tags": [topic.name, method, example, "Shorts"],
     }
 
@@ -217,4 +220,19 @@ DETAILS = {
         "Set a mug where you can see its handle.",
         "Find a small toy with a recognizable silhouette.",
     ),
+}
+
+
+# Make the final beat an actionable next step, with time to absorb the result.
+CLOSING_PROMPTS = {
+    "Focus": "Pick one distraction to change before your next session.",
+    "Learning": "Put one practice question where you will see it.",
+    "Planning": "Write down which step you will start tomorrow.",
+    "Writing": "Keep both drafts so the change is easy to see.",
+    "Organization": "Try the same spot again before moving anything else.",
+    "Photography": "Compare the two frames at the same thumbnail size.",
+    "Kitchen": "Use a fresh spoon for each taste as you compare.",
+    "Nature": "Write down one detail you did not expect to see.",
+    "Design": "Check the result at the size someone will actually see.",
+    "Movement": "Repeat once at a pace you can control comfortably.",
 }

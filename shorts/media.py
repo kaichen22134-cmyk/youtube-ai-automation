@@ -5,7 +5,9 @@ import math
 import os
 from pathlib import Path
 import subprocess
-import textwrap
+from functools import lru_cache
+
+from PIL import ImageFont
 from tempfile import TemporaryDirectory
 
 from .visuals import PALETTES, SIZE, frame
@@ -25,6 +27,47 @@ def timestamp(seconds):
     minutes, remainder = divmod(round(seconds * 1000), 60_000)
     hours, minutes = divmod(minutes, 60)
     return f"{hours:02}:{minutes:02}:{remainder // 1000:02},{remainder % 1000:03}"
+
+
+CAPTION_WIDTH = 278
+
+
+@lru_cache
+def caption_font(hook=False):
+    return ImageFont.truetype("DejaVuSans-Bold.ttf" if hook else "DejaVuSans.ttf", 22 if hook else 21)
+
+
+def caption_chunks(text, hook=False):
+    font = caption_font(hook)
+    lines = []
+    line = ""
+    for word in text.split():
+        combined = f"{line} {word}".strip()
+        if line and font.getlength(combined) > CAPTION_WIDTH:
+            lines.append(line)
+            line = word
+        else:
+            line = combined
+    if line:
+        lines.append(line)
+    # Keep sentence endings as natural synthesis breaks when they line up.
+    chunks = []
+    index = 0
+    while index < len(lines):
+        count = 1 if lines[index].endswith((".", "!", "?")) else 2
+        chunks.append("\n".join(lines[index:index + count]))
+        index += count
+    if len(chunks) > 1 and len(chunks[-1].split()) < 4:
+        previous = chunks[-2].splitlines()
+        tail = chunks[-1]
+        while len(tail.split()) < 4 and len(previous[-1].split()) > 1:
+            remaining, word = previous[-1].rsplit(" ", 1)
+            candidate = f"{word} {tail}"
+            if font.getlength(candidate) > CAPTION_WIDTH:
+                break
+            previous[-1], tail = remaining, candidate
+        chunks[-2], chunks[-1] = "\n".join(previous), tail
+    return chunks
 
 
 def burn_captions(destination, lesson, captions, tempo):
@@ -62,25 +105,37 @@ def render(lesson, destination):
     captions = []
     audio_inputs = []
     offset = 0.0
-    for index, line in enumerate(lesson["script"], 1):
-        voice = destination / f"voice-{index}.txt"
-        voice.write_text(line, encoding="utf-8")
-        raw = f"raw-{index}.wav"
-        wav = f"voice-{index}.wav"
-        run(*ffmpeg, "-f", "lavfi", "-i", f"flite=textfile={voice.name}:voice=slt", raw, cwd=destination)
-        spoken = float(probe(destination / raw)["format"]["duration"])
-        pace = max(1.05, spoken / 1.78) if index == 1 else 1.04
-        pause = 0.08 if index == 1 else 0.30
-        run(*ffmpeg, "-i", raw, "-af", f"atempo={pace},apad=pad_dur={pause}", "-ar", "48000",
-            wav, cwd=destination)
-        end = offset + float(probe(destination / wav)["format"]["duration"])
-        if not math.isfinite(end) or end <= offset:
-            raise ValueError(f"Narration cue {index} has no positive duration")
-        captions.append((offset, end, "\n".join(textwrap.wrap(line, width=26))))
-        audio_inputs.append(f"file '{wav}'")
-        offset = end
-
-    duration = min(39.0, max(21.0, offset))
+    scene_ends = []
+    for beat, line in enumerate(lesson["script"]):
+        chunks = caption_chunks(line, hook=beat == 0)
+        for chunk_index, words in enumerate(chunks):
+            index = len(captions) + 1
+            voice = destination / f"voice-{index}.txt"
+            voice.write_text(words.replace("\n", " "), encoding="utf-8")
+            raw = f"raw-{index}.wav"
+            wav = f"voice-{index}.wav"
+            run(*ffmpeg, "-f", "lavfi", "-i", f"flite=textfile={voice.name}:voice=slt", raw, cwd=destination)
+            spoken = float(probe(destination / raw)["format"]["duration"])
+            if not math.isfinite(spoken) or spoken <= 0:
+                raise ValueError(f"Narration cue {index} has no positive duration")
+            if beat == 0:
+                pace, pause = max(1.0, spoken / 1.78), 0.08
+            else:
+                phrase_end = words.endswith((".", "!", "?"))
+                pace = min(0.99, spoken * 23 / len(words))
+                pause = 0.15 if phrase_end else 0.06
+                if chunk_index == len(chunks) - 1:
+                    pause += 0.10
+            run(*ffmpeg, "-i", raw, "-af", f"atempo={max(0.5, pace)},apad=pad_dur={pause}", "-ar", "48000",
+                wav, cwd=destination)
+            end = offset + float(probe(destination / wav)["format"]["duration"])
+            if not math.isfinite(end) or end <= offset:
+                raise ValueError(f"Narration cue {index} has no positive duration")
+            captions.append((offset, end, words))
+            audio_inputs.append(f"file '{wav}'")
+            offset = end
+        scene_ends.append(offset)
+    duration = min(39.0, max(20.0, offset))
     tempo = max(1.0, offset / duration)
     # Keep the synthesized cadence and extend the last visual beat on short reads.
     cues = [
@@ -107,8 +162,9 @@ def render(lesson, destination):
             try:
                 for index in range(round(duration * 24)):
                     current = index / 24
-                    scene = sum(end / tempo <= current for _, end, _ in captions[:-1])
-                    start, end, _ = captions[scene]
+                    scene = sum(end / tempo <= current for end in scene_ends[:-1])
+                    start = scene_ends[scene - 1] if scene else 0
+                    end = scene_ends[scene]
                     progress = (current * tempo - start) / (end - start)
                     process.stdin.write(frame(lesson, scene, progress, current / duration))
                 process.stdin.close()
