@@ -16,7 +16,7 @@ class ResearchTests(unittest.TestCase):
         def response(resource, params, **kwargs):
             if resource == "search":
                 return {"items": [{"id": {"videoId": value}} for value in ("a", "b", "c")]}
-            snippet = {"title": "Source", "channelTitle": "Channel", "publishedAt": "2026-11-27T00:00:00Z"}
+            snippet = {"title": "Focus sample", "channelTitle": "Channel", "publishedAt": "2026-11-27T00:00:00Z"}
             return {"items": [
                 {"id": "a", "snippet": snippet, "contentDetails": {"duration": "PT29S"},
                  "statistics": {"viewCount": "4200"}},
@@ -27,7 +27,7 @@ class ResearchTests(unittest.TestCase):
         get.side_effect = response
         result = youtube.discover(TOPICS[:1], "key", datetime(2026, 11, 29, tzinfo=timezone.utc))
         self.assertEqual(result["Focus"], [{
-            "id": "a", "title": "Source", "channel": "Channel", "url": "https://www.youtube.com/watch?v=a",
+            "id": "a", "title": "Focus sample", "channel": "Channel", "url": "https://www.youtube.com/watch?v=a",
             "published_at": "2026-11-27T00:00:00Z", "duration_seconds": 29,
             "views": 4200, "views_per_day": 2100, "observed_at": "2026-11-29T00:00:00+00:00",
         }])
@@ -101,6 +101,7 @@ class TrialTests(unittest.TestCase):
         for target, value in (
             ("shorts.__main__.today", self.day),
             ("shorts.__main__.required_key", "key"),
+            ("shorts.__main__.inspect_quality", {"passed": True, "errors": []}),
             ("shorts.youtube.credentials", "token"),
             ("shorts.youtube.own_channel", ("channel", "playlist")),
             ("shorts.youtube.reconcile", None),
@@ -144,6 +145,18 @@ class TrialTests(unittest.TestCase):
                          {"video-one", "video-two"})
         self.assertEqual(transfer.call_count, 2)
         self.assertIn("私人上傳影片 ID 2 部", (self.output / "report.md").read_text())
+
+    @patch("shorts.__main__.render", side_effect=fake_render)
+    @patch("shorts.youtube.upload_private")
+    def test_transfer_rejects_failed_quality_receipt(self, transfer, _render):
+        prepare(self.state, self.output, "first", True)
+        state = json.loads(self.state.read_text())
+        lesson = state["batch"]["lessons"][0]
+        write_json(self.output / lesson / "quality.json", {"passed": False})
+        with self.assertRaisesRegex(ValueError, "未通過品管"):
+            upload(self.state, self.output, "first")
+        transfer.assert_not_called()
+        self.assertEqual(state, json.loads(self.state.read_text()))
 
     @patch("shorts.__main__.render")
     def test_no_new_media_after_trial(self, render):

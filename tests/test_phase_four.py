@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from io import BytesIO
 from urllib.error import HTTPError
 import unittest
@@ -36,10 +36,12 @@ class OpenResearchTests(unittest.TestCase):
             for key, title in [("a", "A quick recipe"), ("b", "An unrelated clip")]
         ]
         topics = [topic for topic in TOPICS if topic.name == "Kitchen"]
-        records = youtube.discover(topics, "mock-key")
-        query = get.call_args.args[1]
-        self.assertNotIn("q", query)
-        self.assertNotIn("videoCategoryId", query)
+        records = youtube.discover(topics, "mock-key", datetime(2026, 12, 1, tzinfo=timezone.utc))
+        queries = [call.args[1] for call in get.call_args_list[:2]]
+        self.assertEqual({query["order"] for query in queries}, {"date", "viewCount"})
+        for query in queries:
+            self.assertNotIn("q", query)
+            self.assertNotIn("videoCategoryId", query)
         self.assertEqual(len(records[youtube.OPEN_DISCOVERY]), 2)
         self.assertEqual([row["id"] for row in records["Kitchen"]], ["a"])
 

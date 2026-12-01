@@ -31,7 +31,7 @@ def diagram(draw, topic, method, scene, p, accent, muted):
     # Convert the demonstration to a gentle ease-out across each scene.
     action = 1 - (1 - p) ** 3
     if topic == "Focus" and method == 0:
-        shifts = (0, 83 * action, 83, 83)
+        shifts = (-20 * (1 - action), 83 * action, 83, 83)
         x = 149 + shifts[scene]
         draw.rounded_rectangle((94, 263, 268, 365), 10, fill=muted)
         for y in (286, 303, 320):
@@ -39,12 +39,13 @@ def diagram(draw, topic, method, scene, p, accent, muted):
         draw.rounded_rectangle((x, 248, x + 45, 340), 8, fill="#0c1520", outline=accent, width=4)
         draw.ellipse((x + 17, 320, x + 28, 331), fill=accent)
     elif topic == "Photography":
-        shift = int((scene - 1) * 24 * action)
+        shift = int((scene - 1) * 38 * action)
         for left in (75, 191):
             draw.rounded_rectangle((left, 252, left + 94, 365), 8, outline=accent, width=3)
             draw.ellipse((left + 47 + shift // 3 - 12, 272, left + 47 + shift // 3 + 12, 296),
                          fill=accent if left == 191 else muted)
-            draw.polygon([(left + 4, 357), (left + 36, 309), (left + 82, 357)], fill=muted)
+            ridge = left + 36 + ((-1 if left == 75 else 1) * shift // 2)
+            draw.polygon([(left + 4, 357), (ridge, 309), (left + 82, 357)], fill=muted)
         draw.line((172, 310, 188, 310), fill=accent, width=3)
     elif topic in {"Kitchen", "Nature", "Design", "Movement"}:
         # Draw two competing examples and move only the active object.
@@ -88,12 +89,27 @@ def frame(lesson, scene, progress, position):
     background, accent, muted = PALETTES[lesson["topic"]]
     image = Image.new("RGB", SIZE, background)
     draw = ImageDraw.Draw(image)
-    for y in range(28, 560, 22):
-        for x in range(18, 360, 22):
-            draw.point((x, y), fill=muted)
-    draw.rounded_rectangle((33, 39, 106, 60), 10, fill=accent)
-    draw.text((69, 49), lesson["topic"].upper(), font=font(9), fill=background, anchor="mm")
-    draw.text((322, 50), f"{scene + 1} / 4", font=font(12), fill=accent, anchor="rm")
+    topic = lesson["topic"]
+    if topic == "Photography":
+        for x, y, horizontal, vertical in ((45, 220, 1, 1), (315, 220, -1, 1),
+                                           (45, 377, 1, -1), (315, 377, -1, -1)):
+            draw.line((x + 14 * horizontal, y, x, y, x, y + 14 * vertical), fill=accent, width=2)
+    elif topic in {"Nature", "Movement", "Kitchen"}:
+        for radius in (90, 121, 152):
+            draw.arc((180 - radius, 296 - radius, 180 + radius, 296 + radius), 195, 340,
+                     fill=muted, width=1)
+    else:
+        for y in range(195, 393, 18):
+            for x in range(43, 320, 18):
+                draw.point((x, y), fill=muted)
+    label = topic.upper()
+    badge_width = max(73, round(font(9).getlength(label)) + 20)
+    draw.rounded_rectangle((33, 39, 33 + badge_width, 60), 10, fill=accent)
+    draw.text((33 + badge_width / 2, 49), label, font=font(9), fill=background, anchor="mm")
+    for point in range(4):
+        x = 286 + 11 * point
+        draw.ellipse((x, 47, x + 5, 52), fill=accent if point == scene else muted)
+    # Put the visual demonstration first after the opening question.
     title = lesson["headline"] if scene == 0 else lesson["beats"][scene]
     lines = textwrap.wrap(title, 17 if scene == 0 else 20)
     for index, line in enumerate(lines):

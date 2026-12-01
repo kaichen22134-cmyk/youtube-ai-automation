@@ -24,10 +24,10 @@ TOPIC_KEYWORDS = {
     "Writing": {"writing", "essay", "editing"},
     "Organization": {"organizing", "organization", "declutter", "tidy"},
     "Photography": {"photography", "camera", "portrait", "lighting"},
-    "Kitchen": {"cooking", "recipe", "kitchen", "chef"},
-    "Nature": {"nature", "plant", "bird", "wildlife", "garden"},
-    "Design": {"design", "drawing", "art", "sketch", "layout"},
-    "Movement": {"sports", "training", "basketball", "exercise"},
+    "Kitchen": {"cooking", "recipe", "kitchen", "chef", "sandwich", "dressing"},
+    "Nature": {"nature", "plant", "bird", "wildlife", "garden", "leaf", "houseplant"},
+    "Design": {"design", "drawing", "art", "sketch", "layout", "poster", "silhouette"},
+    "Movement": {"sports", "training", "basketball", "exercise", "dance", "drill", "warmup"},
 }
 SCOPES = ("https://www.googleapis.com/auth/youtube.upload",
           "https://www.googleapis.com/auth/youtube.readonly")
@@ -134,18 +134,25 @@ def duration_seconds(value):
 
 def discover(topics, key, now=None):
     now = now or datetime.now(timezone.utc)
-    after = (now - timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = now - timedelta(days=14)
+    after = since.strftime("%Y-%m-%dT%H:%M:%SZ")
     filters = {"part": "snippet", "type": "video", "videoDuration": "short",
                "publishedAfter": after, "order": "viewCount", "relevanceLanguage": "en",
                "regionCode": "US"}
     # This search has neither a query nor a category filter.
-    general = youtube_get("search", {**filters, "maxResults": 50}, key=key)
-    broad_ids = {item["id"]["videoId"] for item in general.get("items", [])}
+    broad_ids = set()
+    for order in ("viewCount", "date"):
+        general = youtube_get("search", {**filters, "order": order, "maxResults": 50}, key=key)
+        broad_ids.update(item["id"]["videoId"] for item in general.get("items", []))
+    # Rotate targeted searches. Two open searches plus five targeted searches
+    # preserve the existing seven-call budget (before transient retries).
+    searchable = [topic for topic in topics if topic.query]
+    offset = (now.date().toordinal() * 5) % len(searchable) if searchable else 0
+    targeted = (searchable[offset:] + searchable[:offset])[:5]
     hits = {topic.name: set() for topic in topics}
-    for topic in topics:
-        if topic.query:
-            result = youtube_get("search", {**filters, "maxResults": 20, "q": topic.query}, key=key)
-            hits[topic.name].update(item["id"]["videoId"] for item in result.get("items", []))
+    for topic in targeted:
+        result = youtube_get("search", {**filters, "maxResults": 20, "q": topic.query}, key=key)
+        hits[topic.name].update(item["id"]["videoId"] for item in result.get("items", []))
     ids = sorted(broad_ids.union(*hits.values()))
     rows = {}
     for item in video_details(ids, key=key):
@@ -156,6 +163,8 @@ def discover(topics, key, now=None):
         if not duration or duration > 180 or views is None:
             continue
         published = datetime.fromisoformat(snippet["publishedAt"].replace("Z", "+00:00"))
+        if not since <= published <= now or int(views) < 0:
+            continue
         age_days = max(0.25, (now - published).total_seconds() / 86400)
         row = {
             "id": video_id, "url": f"https://www.youtube.com/watch?v={video_id}",
@@ -163,14 +172,18 @@ def discover(topics, key, now=None):
             "published_at": snippet["publishedAt"], "duration_seconds": duration,
             "views": int(views), "observed_at": now.isoformat(), "views_per_day": round(int(views) / age_days),
         }
+        if snippet.get("channelId"):
+            row["channel_id"] = snippet["channelId"]
         if snippet.get("categoryId"):
             row["category_id"] = snippet["categoryId"]
         rows[video_id] = row
-        if video_id in broad_ids:
-            words = set(re.findall(r"[a-z]+", snippet["title"].lower()))
-            for topic, matches in hits.items():
-                if words & TOPIC_KEYWORDS.get(topic, set()):
-                    matches.add(video_id)
+        words = set(re.findall(r"[a-z]+", snippet["title"].lower()))
+        for topic, matches in hits.items():
+            relevant = words & TOPIC_KEYWORDS.get(topic, set())
+            if relevant and (video_id in broad_ids or video_id in matches):
+                matches.add(video_id)
+            else:
+                matches.discard(video_id)
     output = {topic: [dict(rows[key]) for key in sorted(matches & rows.keys())]
               for topic, matches in hits.items()}
     output[OPEN_DISCOVERY] = [dict(rows[key]) for key in sorted(broad_ids & rows.keys())]

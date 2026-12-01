@@ -141,7 +141,6 @@ jobs:
         if: env.MODE == 'demo'
         run: |
           /usr/bin/python3 -m shorts demo
-          for video in output/*/short.mp4; do /usr/bin/python3 -m shorts.verify "$video"; done
       - name: Search with YouTube Data API and simulate uploads
         id: research
         if: env.MODE == 'research'
@@ -149,7 +148,6 @@ jobs:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: |
           /usr/bin/python3 -m shorts research
-          for video in output/*/short.mp4; do /usr/bin/python3 -m shorts.verify "$video"; done
       - name: Prepare videos and reserve upload IDs
         if: env.MODE == 'trial' && steps.restore.outputs.closed != 'true'
         id: prepare
@@ -166,8 +164,6 @@ jobs:
             echo "trend_updated=true" >> "$GITHUB_OUTPUT"
           fi
           test "$(wc -c < state/trial.json)" -le 262144
-          shopt -s nullglob
-          for video in output/*/short.mp4; do /usr/bin/python3 -m shorts.verify "$video"; done
       - name: Persist reservations before transferring any video
         if: env.MODE == 'trial' && steps.prepare.outcome == 'success'
         id: checkpoint
@@ -222,8 +218,15 @@ jobs:
               "- Research-only step: $RESEARCH_STATUS" "- Trial preparation: $PREPARE_STATUS" \
               "- Upload step: $UPLOAD_STATUS" "- Ledger persisted: $LEDGER_STATUS"
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ "$FREE_GATE" != success ]]; then exit 0; fi
           mkdir -p output
+          if [[ ! -f output/report.md ]]; then
+            printf '# 影片試營運執行報告\n\n- 執行狀態：%s\n- 免費條件：%s\n- 帳本讀取：%s\n- 上傳步驟：%s\n- 本次尚無市場樣本或影片品管結果，相關細節見步驟日誌。\n' \
+              "$RUN_STATUS" "$FREE_GATE" "$RESTORE_STATUS" "$UPLOAD_STATUS" > output/report.md
+          fi
+          if [[ "$FREE_GATE" != success ]]; then
+            cat output/report.md >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           jq -n --arg mode "$MODE" --arg status "$RUN_STATUS" --arg ledger "$LEDGER_STATUS" \
             --arg prepare "$PREPARE_STATUS" --arg upload "$UPLOAD_STATUS" \
             --arg taipei_date "$(TZ=Asia/Taipei date +%F)" \
@@ -236,7 +239,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          files=(output/*/short.mp4 output/*/captions.srt output/*/metadata.json output/*.json output/report.md)
+          files=(output/*/short.mp4 output/*/captions.srt output/*/metadata.json output/*/quality.json output/*.json output/report.md)
           size=0
           for file in "${files[@]}"; do
             if [[ -f "$file" ]]; then size=$((size + $(wc -c < "$file"))); fi
@@ -262,6 +265,7 @@ jobs:
             output/*/short.mp4
             output/*/captions.srt
             output/*/metadata.json
+            output/*/quality.json
             output/*.json
             output/report.md
           if-no-files-found: error
