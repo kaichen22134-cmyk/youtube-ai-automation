@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from . import youtube
 from .editorial import TOPICS, lesson_for
 from .media import render
+from .relevance import method_matches
 from .verify import inspect_quality
 
 
@@ -86,26 +87,55 @@ def upload_status_line(state, day, *, batch_size=None):
             f"剩餘可用名額 {available}｜下次可上傳（台北時間） {next_time}")
 
 
+def observation_history(document):
+    if "snapshots" in document:
+        return document["snapshots"]
+    return [document] if "at" in document and "views" in document else []
+
+
+def follow_up_ids(document, history_limit=25):
+    history = observation_history(document)
+    if not history:
+        return []
+    # Track a fixed panel while the clips qualify, instead of selecting new
+    # follow-ups from the viral list on every run.
+    panel = document.get("panel", [])
+    counts = history[-1]["views"]
+    prioritized = sorted(counts, key=lambda video: (-counts[video], video))
+    return list(dict.fromkeys([*panel, *prioritized]))[:history_limit]
+
+
 def observe_growth(evidence, previous):
-    observed = {}
-    stamp = None
-    for rows in evidence.values():
-        for row in rows:
-            stamp = row["observed_at"]
-            observed[row["id"]] = row["views"]
-            baseline = previous.get("views", {}).get(row["id"])
-            if baseline is None or baseline > row["views"]:
+    rows = [row for group in evidence.values() for row in group]
+    if not rows:
+        return previous
+    stamp = rows[0]["observed_at"]
+    now = datetime.fromisoformat(stamp)
+    history = [sample for sample in observation_history(previous)
+               if timedelta(hours=6) <= now - datetime.fromisoformat(sample["at"]) <= timedelta(days=7)]
+    observed = {row["id"]: row["views"] for row in rows}
+    for row in rows:
+        usable = []
+        for sample in history:
+            if row["id"] not in sample["views"]:
                 continue
-            days = (datetime.fromisoformat(stamp) - datetime.fromisoformat(previous["at"])).total_seconds() / 86400
-            if 0.25 <= days <= 7:
-                row["observation_days"] = round(days, 3)
-                row["observed_growth_per_day"] = round((row["views"] - baseline) / days)
-    # Keep a useful baseline through same-day retries and empty search results.
-    if stamp and (not previous or (
-        datetime.fromisoformat(stamp) - datetime.fromisoformat(previous["at"])
-    ) >= timedelta(hours=6)):
-        return {"at": stamp, "views": observed}
-    return previous
+            views = sample["views"][row["id"]]
+            if usable and views < usable[-1][1]:
+                usable.clear()
+            usable.append((sample["at"], views))
+        row["observation_count"] = 1
+        if usable and row["views"] >= usable[-1][1]:
+            start, count = usable[0]
+            days = (now - datetime.fromisoformat(start)).total_seconds() / 86400
+            row.update(observation_count=len(usable) + 1, observation_days=round(days, 3),
+                       observed_growth_per_day=round((row["views"] - count) / days))
+    prior = observation_history(previous)
+    if prior and now - datetime.fromisoformat(prior[-1]["at"]) < timedelta(hours=6):
+        return previous
+    panel = [video for video in follow_up_ids(previous) if video in observed]
+    updated = {"snapshots": [*history[-7:], {"at": stamp, "views": observed}], "panel": panel}
+    updated["panel"] = follow_up_ids(updated)
+    return updated
 
 
 def rank_topics(evidence, state):
@@ -184,9 +214,7 @@ def select_lessons(ranking, uploads):
                 continue
             # Use topic evidence to choose among our authored methods, without
             # passing third-party titles, scripts, or footage into production.
-            terms = set(re.findall(r"[a-z]{4,}", lesson["method"].lower())) - {"with", "from", "your", "first"}
-            matches = [source for source in row["sources"]
-                       if terms & set(re.findall(r"[a-z]{4,}", source.get("title", "").lower()))]
+            matches = [source for source in row["sources"] if method_matches(lesson["method"], source)]
             matching_channels = {hit.get("channel_id") or hit.get("channel") for hit in matches}
             preference = min(3, len(matching_channels)) - 2 * method_usage[lesson["method_index"]]
             candidates.append((lesson, matches, preference))
@@ -296,16 +324,18 @@ def prepare(state_path, output, run_id, initialize):
     if reason == "trial_ended":
         state["closed"] = True
     if reason == "eligible":
-        evidence = youtube.discover(TOPICS, key)
         baseline_path = state_path.with_name("candidates.json")
         prior = read_json(baseline_path) if baseline_path.exists() else {}
+        evidence = youtube.discover(TOPICS, key, follow_up=follow_up_ids(prior))
         baseline = observe_growth(evidence, prior)
         if baseline and baseline != prior:
             write_json(baseline_path, baseline, compact=True)
         ranking = rank_topics(evidence, state)
-        state["research"] = {
-            day.isoformat(): [{key: value for key, value in row.items() if key != "sources"} for row in ranking]
-        }
+        summary_fields = ("topic", "score", "sample_count", "growth_sample_count",
+                          "competition_count", "performance_bonus")
+        state["research"][day.isoformat()] = [
+            {field: row[field] for field in summary_fields} for row in ranking
+        ]
         write_json(output / "research.json", ranking)
         for lesson in select_lessons(ranking, state["uploads"]):
             path = produce(lesson, output, state["trial_id"])
@@ -387,8 +417,8 @@ def write_run_report(output, lines):
     lines.extend(["## 本次市場樣本", ""])
     if research.exists():
         lines.extend(["實測成長與歷史平均採不同欄位。表列各題材最多五筆，其餘見 research.json。", "",
-                      "| 題材 | 有效頻道 | 競爭比例 | 來源 | 發布時間 | 觀看 | 實測日增 | 發布以來日均 |",
-                      "| --- | ---: | ---: | --- | --- | ---: | ---: | ---: |"])
+                      "| 題材 | 有效頻道 | 競爭比例 | 來源 | 發布時間 | 觀看 | 觀測次數 | 實測日增 | 發布以來日均 |",
+                      "| --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |"])
         for row in read_json(research):
             for source in row["sources"][:5]:
                 key = source.get("id", "")
@@ -397,11 +427,11 @@ def write_run_report(output, lines):
                 link = f"[{title}]({url})" if url else title
                 lines.append(f"| {row['topic']} | {row['sample_count']} | {row['competition_share']:.0%} | "
                              f"{link} | {source.get('published_at', '—')} | {source.get('views', '—')} | "
-                             f"{source.get('observed_growth_per_day', '—')} | {source.get('views_per_day', '—')} |")
+                             f"{source.get('observation_count', 1)} | {source.get('observed_growth_per_day', '—')} | {source.get('views_per_day', '—')} |")
     else:
         lines.append("本次無研究樣本。")
     lines.extend(["", "## 選題與品管", ""])
-    reasons = {"matched_method": "候選樣本與原創方法的關鍵詞呼應",
+    reasons = {"matched_method": "候選樣本的多項概念與原創方法相符",
                "matched_candidates": "有相關題材樣本，採用原創教案",
                "editorial_fallback": "缺少足夠研究依據，使用原創教案備案"}
     for path in sorted(output.glob("*/metadata.json")):
@@ -445,6 +475,7 @@ def report(state, output, *, day=None, batch_size=None):
         f"- 目前進度 {min(elapsed, TRIAL_DAYS)} / {TRIAL_DAYS} 天",
         f"- 已取得私人上傳影片 ID {sum('video_id' in row for row in entries.values())} 部",
         f"- 保留或待核對 {sum('video_id' not in row for row in entries.values())} 部",
+        f"- 已保存研究摘要的天數 {len(state['research'])} 天",
         f"- 有保留上傳名額的天數 {len(active_days)} / {min(elapsed, TRIAL_DAYS)} 天",
         "- 觀看、按讚及留言及觀看時間僅列出 API 有回傳的數值。缺值顯示「—」。私人影片數據無法代表公開流量。",
     ]

@@ -10,6 +10,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .relevance import concepts, topic_match
+
 
 ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports"
 ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
@@ -17,18 +19,6 @@ API = "https://www.googleapis.com/youtube/v3"
 UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
 TOKEN = "https://oauth2.googleapis.com/token"
 OPEN_DISCOVERY = "Open discovery"
-TOPIC_KEYWORDS = {
-    "Focus": {"distraction", "focus", "productivity"},
-    "Learning": {"study", "studying", "learning", "recall"},
-    "Planning": {"planning", "schedule", "checklist"},
-    "Writing": {"writing", "essay", "editing"},
-    "Organization": {"organizing", "organization", "declutter", "tidy"},
-    "Photography": {"photography", "camera", "portrait", "lighting"},
-    "Kitchen": {"cooking", "recipe", "kitchen", "chef", "sandwich", "dressing"},
-    "Nature": {"nature", "plant", "bird", "wildlife", "garden", "leaf", "houseplant"},
-    "Design": {"design", "drawing", "art", "sketch", "layout", "poster", "silhouette"},
-    "Movement": {"sports", "training", "basketball", "exercise", "dance", "drill", "warmup"},
-}
 SCOPES = ("https://www.googleapis.com/auth/youtube.upload",
           "https://www.googleapis.com/auth/youtube.readonly")
 
@@ -132,7 +122,7 @@ def duration_seconds(value):
     return hours * 3600 + minutes * 60 + seconds
 
 
-def discover(topics, key, now=None):
+def discover(topics, key, now=None, *, follow_up=()):
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=14)
     after = since.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -142,7 +132,7 @@ def discover(topics, key, now=None):
     # This search has neither a query nor a category filter.
     broad_ids = set()
     for order in ("viewCount", "date"):
-        general = youtube_get("search", {**filters, "order": order, "maxResults": 50}, key=key)
+        general = youtube_get("search", {**filters, "order": order, "maxResults": 45}, key=key)
         broad_ids.update(item["id"]["videoId"] for item in general.get("items", []))
     # Rotate targeted searches. Two open searches plus five targeted searches
     # preserve the existing seven-call budget (before transient retries).
@@ -151,10 +141,13 @@ def discover(topics, key, now=None):
     targeted = (searchable[offset:] + searchable[:offset])[:5]
     hits = {topic.name: set() for topic in topics}
     for topic in targeted:
-        result = youtube_get("search", {**filters, "maxResults": 20, "q": topic.query}, key=key)
+        result = youtube_get("search", {**filters, "maxResults": 17, "q": topic.query}, key=key)
         hits[topic.name].update(item["id"]["videoId"] for item in result.get("items", []))
-    ids = sorted(broad_ids.union(*hits.values()))
+    tracked = set(follow_up[:25])
+    ids = sorted(broad_ids.union(tracked, *hits.values()))
     rows = {}
+    matched = {name: {} for name in hits}
+    method_terms = {topic.name: concepts(" ".join(method[0] for method in topic.methods)) for topic in topics}
     for item in video_details(ids, key=key):
         video_id = item["id"]
         snippet = item["snippet"]
@@ -177,16 +170,17 @@ def discover(topics, key, now=None):
         if snippet.get("categoryId"):
             row["category_id"] = snippet["categoryId"]
         rows[video_id] = row
-        words = set(re.findall(r"[a-z]+", snippet["title"].lower()))
+        context = concepts(snippet.get("description", "")[:500])
         for topic, matches in hits.items():
-            relevant = words & TOPIC_KEYWORDS.get(topic, set())
-            if relevant and (video_id in broad_ids or video_id in matches):
-                matches.add(video_id)
-            else:
-                matches.discard(video_id)
-    output = {topic: [dict(rows[key]) for key in sorted(matches & rows.keys())]
-              for topic, matches in hits.items()}
-    output[OPEN_DISCOVERY] = [dict(rows[key]) for key in sorted(broad_ids & rows.keys())]
+            if video_id in broad_ids or video_id in matches or video_id in tracked:
+                reasons = topic_match(topic, snippet["title"], context)
+                if reasons:
+                    method_context = context & method_terms[topic]
+                    matched[topic][video_id] = dict(row, relevance_concepts=sorted(set(reasons) | method_context))
+    output = {topic: [hits[key] for key in sorted(hits)] for topic, hits in matched.items()}
+    # Keep observations of tracked clips even when they fall out of today's search.
+    output[OPEN_DISCOVERY] = [dict(rows[key], follow_up_only=key not in broad_ids)
+                              for key in sorted((broad_ids | tracked) & rows.keys())]
     return output
 
 

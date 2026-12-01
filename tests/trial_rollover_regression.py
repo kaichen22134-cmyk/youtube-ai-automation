@@ -22,7 +22,7 @@ class TrialRolloverRegression(unittest.TestCase):
                         "learning-01": {"day": "2026-11-30", "topic": "Learning", "status": "uploaded",
                                         "video_id": "original-two"},
                     },
-                    "metrics": {}, "research": {}}
+                    "metrics": {}, "research": {"2026-11-30": []}}
         with (
             TemporaryDirectory(prefix="shorts-rollover-") as folder,
             patch("shorts.__main__.today") as day,
@@ -71,6 +71,7 @@ class TrialRolloverRegression(unittest.TestCase):
             saved = read_json(state)
             self.assertEqual(saved["start"], original["start"])
             self.assertEqual(saved["trial_id"], original["trial_id"])
+            self.assertEqual(set(saved["research"]), {"2026-11-30", "2026-12-01"})
             for lesson, entry in original["uploads"].items():
                 self.assertEqual(saved["uploads"][lesson], entry)
             self.assertEqual({saved["uploads"][lesson]["video_id"] for lesson in planned},

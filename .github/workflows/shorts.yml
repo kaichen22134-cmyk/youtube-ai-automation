@@ -1,10 +1,8 @@
 name: YouTube Shorts trial
 
 on:
-  # Dormant: activate only after approval by uncommenting these two lines
-  # and setting the repository variable SHORTS_SCHEDULE_ENABLED=true.
-  # schedule:
-  #   - cron: '0 1 * * *'
+  schedule:
+    - cron: '0 1 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -117,8 +115,10 @@ jobs:
             if [[ -n "$trend_id" ]]; then
               if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$trend_id/zip" > "$RUNNER_TEMP/shorts-trend.zip" &&
                 unzip -p "$RUNNER_TEMP/shorts-trend.zip" candidates.json > "$RUNNER_TEMP/shorts-candidates.json" &&
-                [[ "$(wc -c < "$RUNNER_TEMP/shorts-candidates.json")" -le 16384 ]] &&
-                jq -e 'type == "object" and (.at | type == "string") and (.views | type == "object")' \
+                [[ "$(wc -c < "$RUNNER_TEMP/shorts-candidates.json")" -le 65536 ]] &&
+                jq -e 'def sample: type == "object" and (.at | type == "string") and (.views | type == "object");
+                  sample or ((.snapshots | type == "array" and length <= 8 and all(.[]; sample)) and
+                  (.panel | type == "array" and length <= 25))' \
                   "$RUNNER_TEMP/shorts-candidates.json" > /dev/null; then
                 mv "$RUNNER_TEMP/shorts-candidates.json" state/candidates.json
               else
@@ -159,10 +159,16 @@ jobs:
         run: |
           previous=""
           if [[ -f state/candidates.json ]]; then previous=$(sha256sum state/candidates.json); fi
-          /usr/bin/python3 -m shorts prepare --run-id "$RUN_ID"
+          prepare_status=0
+          /usr/bin/python3 -m shorts prepare --run-id "$RUN_ID" || prepare_status=$?
           if [[ -f state/candidates.json && "$(sha256sum state/candidates.json)" != "$previous" ]]; then
+            test "$(wc -c < state/candidates.json)" -le 65536
+            if [[ -f output/research.json && "$(wc -c < output/research.json)" -le 262144 ]]; then
+              cp output/research.json state/research.json
+            fi
             echo "trend_updated=true" >> "$GITHUB_OUTPUT"
           fi
+          if (( prepare_status != 0 )); then exit "$prepare_status"; fi
           test "$(wc -c < state/trial.json)" -le 262144
       - name: Persist reservations before transferring any video
         if: env.MODE == 'trial' && steps.prepare.outcome == 'success'
@@ -174,12 +180,14 @@ jobs:
           if-no-files-found: error
           retention-days: 35
       - name: Preserve short-lived research baseline
-        if: env.MODE == 'trial' && steps.checkpoint.outcome == 'success' && steps.prepare.outputs.trend_updated == 'true'
+        if: "!cancelled() && env.MODE == 'trial' && steps.prepare.outputs.trend_updated == 'true'"
         continue-on-error: true
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: shorts-trend-${{ env.RUN_ID }}
-          path: state/candidates.json
+          path: |
+            state/candidates.json
+            state/research.json
           if-no-files-found: error
           retention-days: 7
       - name: Upload private videos
