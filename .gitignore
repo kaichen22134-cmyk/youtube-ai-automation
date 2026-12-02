@@ -231,3 +231,9 @@ client_secret*.json
 credentials.json
 refresh-token.txt
 youtube-oauth-*/
+
+# Local ComfyUI configuration, API graphs, and generated media
+/local-comfyui/config.json
+/local-comfyui/*.api.json
+/local-comfyui/local-output/
+/local-comfyui/inbox/
