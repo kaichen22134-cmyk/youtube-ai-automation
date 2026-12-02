@@ -247,7 +247,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          files=(output/*/short.mp4 output/*/captions.srt output/*/metadata.json output/*/quality.json output/*.json output/report.md)
+          files=(output/*/short.mp4 output/*/captions.srt output/*/metadata.json output/*/quality.json output/*/storyboard.json output/*.json output/report.md)
           size=0
           for file in "${files[@]}"; do
             if [[ -f "$file" ]]; then size=$((size + $(wc -c < "$file"))); fi
@@ -274,6 +274,7 @@ jobs:
             output/*/captions.srt
             output/*/metadata.json
             output/*/quality.json
+            output/*/storyboard.json
             output/*.json
             output/report.md
           if-no-files-found: error

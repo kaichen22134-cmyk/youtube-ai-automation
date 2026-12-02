@@ -4,6 +4,15 @@ import re
 
 
 TOPIC_AXES = {
+    "Animals": ("bat bats animal animals wildlife cat dog octopus whale", "echo behavior night hunt flight nest habitat rescue"),
+    "SciFi": ("fiction scifi sci lunar moon robot spaceship", "story film station signal future greenhouse space"),
+    "Oddities": ("strange oddity mystery unusual bizarre shadow", "optical perspective illusion discovery museum explanation"),
+    "Humor": ("comedy funny humor joke comedic", "sketch gag elevator prank reaction scene"),
+    "Technology": ("technology computer binary data software robotics", "bits pixels display code format device"),
+    "Stories": ("story storytelling fiction narrative tale", "character twist ending kindness emotional bench"),
+    "Psychology": ("psychology attention perception cognition", "observation focus perception visual memory task"),
+    "Everyday": ("everyday kitchen household home life", "steam lid water condensation tool cleaning"),
+    "Science": ("science physics optics mirror reflection", "light coin experiment image reflected paths"),
     "Focus": ("focus concentration distraction productivity attention", "work study task phone timer routine"),
     "Learning": ("study studying learning recall memory revision", "question fact practice notes flashcards technique"),
     "Planning": ("planning plan schedule checklist calendar", "project task deadline weekly goals routine"),

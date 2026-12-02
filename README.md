@@ -11,8 +11,8 @@
 ```bash
 python3 -m unittest discover -s tests -v
 python3 -m shorts demo
-python3 -m shorts.verify output/focus-01/short.mp4
-python3 -m shorts.verify output/photography-01/short.mp4
+python3 -m shorts.verify output/animals-01/short.mp4
+python3 -m shorts.verify output/scifi-01/short.mp4
 ```
 
 若變更畫面或影音合成，請額外執行完整渲染回歸測試。它會逐一產出所有教案組合的影片，檢查影音解碼、字幕內容、燒錄字幕與圖解動畫。測試使用暫存目錄，無需 YouTube 憑證。
@@ -20,6 +20,23 @@ python3 -m shorts.verify output/photography-01/short.mp4
 ```bash
 python3 -m unittest discover -s tests -p render_regression.py -v
 ```
+
+## 故事型企劃與本機 ComfyUI 介面
+
+這版保留舊教案的 ID，另加入動物、科幻、奇聞、趣味、科技、故事、心理、生活知識與科學類原創故事。素材為本專案繪製的示意圖。故事使用作者撰寫的英文開場、鋪陳、轉折和結尾，涉及虛構的內容會標示。候選影片只供評估題材和流量，腳本不使用候選的文字或影像。
+
+- 維持原搜尋與影片明細預算，每次最多追加一次公開頻道統計查詢，最多查 50 個頻道。隱藏或取不到的訂閱數留空。排序使用發布新近程度、觀測成長、歷史日均、競爭比例、已知頻道規模及尚可製作的原創腳本數。實測與歷史估計分開記錄。
+- 正式研究及試營運要求至少一個真實、相關的 YouTube 候選。方法級相符時優先引用，次之為同題材證據，`matched_source_ids` 與 `research_sources` 標示層級。沒有足夠相關的候選或原創庫存時，該題材跳過，當天可能少於兩部。離線 `demo` 使用有出處的背景參考，無 YouTube 市場樣本 ID 或虛構觀看數。
+- 每支成功產出的影片會附 `storyboard.json`。四個鏡頭包含英文生成提示、負面提示、鏡頭運動、起始秒數、秒數、口白和逐段字幕。分鏡秒數依實際合成的時間軸計算，片尾包含留白時間。
+- `shorts.storyboard.LocalVideoRenderer` 定義未來本機接合的 `submit(shot, workflow_name=...)` 及 `status(prompt_id)`。接合時由本機 adapter 把欄位對映到已驗證的 Wan 2.2 5B 工作流節點，再呼叫本機 ComfyUI 的 `POST /prompt` 與 `GET /history/{prompt_id}`。預設合成目標為 1080×1920、24 fps，此為成品規格，本機生成參數由你已成功使用的工作流決定。RTX 5070 12 GB／RAM 32 GB 的生成耗用未在本階段量測。這次只輸出介面與 JSON，不呼叫 ComfyUI、不存放本機網址，也不改 GitHub Actions 的連線或排程設定。
+
+在本機驗收兩個不同故事，可使用：
+
+```bash
+python3 -m shorts demo --output output/narrative-demo
+```
+
+開啟其中的 `report.md`，再到 `animals-01` 與 `scifi-01` 查看影片、`metadata.json`（完整英文腳本）及 `storyboard.json`（英文分鏡）。GitHub Actions 手動 `demo` 的 `shorts-review-*` 也會收錄分鏡。
 
 ## 一次性授權與 GitHub Secrets
 
@@ -77,7 +94,7 @@ Google 規定，自 **2020 年 7 月 28 日後**建立且未通過審查的 API 
 
 - 先搜尋近 14 日候選，各取最多 45 筆，分別依觀看與發布時間排序，兩次都沒有關鍵字或類別限制。另輪替五組教案補充搜尋，每組最多 17 筆，維持每次最多七次 `search.list`。US／英文偏好為抽樣設定。API 提供時長，無法驗證直式 Shorts 身分；最多 180 秒的公開影片均列為候選。
 - 用標題及有限的公開描述文字比對主題與用途兩組概念，包含同義詞，並記錄匹配依據，正式候選以影片 ID 去重。每個頻道以最新的相關候選投一票，少於五個有效頻道會降權並限制單一爆紅影片的影響。歷史平均是發布以來的估計，實測使用同一影片至少兩次可比觀看數的首尾差除以間隔，列出觀測次數。跨日最多續追 25 支影片，即使當天搜尋結果未再次出現。實測樣本至少三個才影響排序。競爭比例是樣本中估計每日觀看達 1,000 的頻道比例。
-- 十類共 96 個原創教案。每天最多選兩個不同題材，優先挑選與影片樣本相關且較少使用的原創方法。不合適的樣本不會生成仿作。資料不足時，`metadata.json` 與 `report.md` 標示採用備案或證據強度。分數只用於內部排序，不能當成流量預測。
+- 原教案 96 個及新增九個故事型企劃。每天最多選兩個不同題材，優先挑選與影片樣本相關且較少使用的原創方法。不合適的樣本不會生成仿作。資料不足且無相關來源時，該題材跳過。分數只用於內部排序，不能當成流量預測。
 - `report.md` 為繁體中文，列出成本條件、最多五筆每題材候選、選題理由、品管及上傳狀態。完整候選保留在 `research.json`。當日未產片時，報告仍顯示跳過原因。若免費檢查未通過，可在 Actions 的 Summary 看報告。
 - 私人試營運以既有帳本的台北起始日計算。第 1 至 30 天可產片，漏跑日期不會補發。第 31 天起可以手動拉取統計與結案報告。私人流量與市場資料各自解讀，未回傳的數值顯示「—」。
 - `shorts-trend-*` 是每天的公開研究資料與最近七天、最多八次觀測的滾動快照，成品保留 7 天。一開始可沿用上一版的單次快照，未滿兩次時不填實測成長。完整研究檔仍遵守成品上限。試營運帳本另保留每日題材評分、樣本數與競爭數摘要至結案。

@@ -122,6 +122,26 @@ def duration_seconds(value):
     return hours * 3600 + minutes * 60 + seconds
 
 
+def channel_sizes(video_rows, key):
+    ids = sorted({row["channel_id"] for row in video_rows if row.get("channel_id")})[:50]
+    if not ids:
+        return {}
+    try:
+        result = youtube_get("channels", {"part": "statistics", "id": ",".join(ids)}, key=key)
+    except APIError as error:
+        # Do not move on to production after a quota or authorization failure.
+        if any(reason in str(error) for reason in ("401", "403", "429")):
+            raise
+        return {}
+    values = {}
+    for item in result.get("items", []):
+        stats = item.get("statistics", {})
+        count = stats.get("subscriberCount")
+        if not stats.get("hiddenSubscriberCount") and isinstance(count, str) and count.isdigit():
+            values[item["id"]] = int(count)
+    return values
+
+
 def discover(topics, key, now=None, *, follow_up=()):
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=14)
@@ -178,6 +198,11 @@ def discover(topics, key, now=None, *, follow_up=()):
                     method_context = context & method_terms[topic]
                     matched[topic][video_id] = dict(row, relevance_concepts=sorted(set(reasons) | method_context))
     output = {topic: [hits[key] for key in sorted(hits)] for topic, hits in matched.items()}
+    sizes = channel_sizes(rows.values(), key)
+    for row in [*rows.values(), *(item for group in output.values() for item in group)]:
+        channel = row.get("channel_id")
+        if channel in sizes:
+            row["subscriber_count"] = sizes[channel]
     # Keep observations of tracked clips even when they fall out of today's search.
     output[OPEN_DISCOVERY] = [dict(rows[key], follow_up_only=key not in broad_ids)
                               for key in sorted((broad_ids | tracked) & rows.keys())]

@@ -10,6 +10,7 @@ from functools import lru_cache
 from PIL import ImageFont
 from tempfile import TemporaryDirectory
 
+from .storyboard import build_storyboard
 from .visuals import PALETTES, SIZE, frame
 
 
@@ -172,4 +173,6 @@ def render(lesson, destination):
                 process.stdin.close()
             if process.wait():
                 raise subprocess.CalledProcessError(process.returncode, command)
+    storyboard = build_storyboard(lesson, scene_ends, captions, duration, tempo)
+    (destination / "storyboard.json").write_text(json.dumps(storyboard, indent=2) + "\n", encoding="utf-8")
     return output
