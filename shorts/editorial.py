@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from .narratives import STORIES, narrative_lesson
+
 
 @dataclass(frozen=True)
 class Topic:
@@ -99,7 +101,13 @@ TOPICS = (
 )
 
 
+TOPICS += tuple(Topic(name, entry[1], ("original story",), ((entry[0], "", ""),))
+                for name, entry in STORIES.items())
+
+
 def lesson_for(topic, ordinal):
+    if topic.name in STORIES:
+        return narrative_lesson(topic.name, ordinal)
     method_index = ordinal % len(topic.methods)
     method, action, check = topic.methods[method_index]
     situation = ordinal // len(topic.methods)

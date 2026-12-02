@@ -31,7 +31,10 @@ class TrialRolloverRegression(unittest.TestCase):
             patch("shorts.youtube.own_channel", return_value=("test-channel", "playlist")),
             patch("shorts.youtube.reconcile"),
             patch("shorts.youtube.sync_statistics", return_value={}),
-            patch("shorts.youtube.discover", return_value={topic.name: [] for topic in TOPICS}) as search,
+            patch("shorts.youtube.discover", return_value={
+                topic.name: [{"id": topic.name, "views_per_day": 100, "views": 200,
+                              "observed_at": "2026-12-01T01:00:00+00:00"}] for topic in TOPICS
+            }) as search,
             patch("shorts.youtube.request") as transport,
         ):
             state = Path(folder) / "trial.json"

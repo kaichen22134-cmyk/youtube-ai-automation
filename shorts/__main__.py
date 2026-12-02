@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from . import youtube
 from .editorial import TOPICS, lesson_for
 from .media import render
+from .narratives import DEMO_TOPICS, STORIES
 from .relevance import method_matches
 from .verify import inspect_quality
 
@@ -182,13 +183,31 @@ def rank_topics(evidence, state):
         signal = (1 - weight) * historical + weight * trend
         if sample_count < 5:
             signal = min(signal, 2.0)
-        score = confidence * (signal - 0.45 * competition_share + bonus)
+        ages = [
+            (datetime.fromisoformat(row["observed_at"]) -
+             datetime.fromisoformat(row["published_at"].replace("Z", "+00:00"))).total_seconds() / 86400
+            for row in samples.values() if row.get("published_at") and row.get("observed_at")
+        ]
+        age = statistics.median(ages) if ages else None
+        channel_rates = [row["views_per_day"] / row["subscriber_count"]
+                         for row in samples.values() if row.get("subscriber_count", 0) > 0]
+        channel_signal = min(0.25, statistics.median(channel_rates)) if channel_rates else 0
+        freshness = max(0, 1 - age / 14) * 0.25 if age is not None else 0
+        topic = next((topic for topic in TOPICS if topic.name == name), None)
+        remaining = sum(f"{name.lower()}-{ordinal + 1:02}" not in state["uploads"]
+                        for ordinal in range(len(topic.examples) * len(topic.methods))) if topic else 0
+        feasibility = min(1.0, remaining / 2)
+        score = confidence * (signal - 0.45 * competition_share + bonus + freshness + channel_signal
+                              + 0.2 * feasibility)
         ranking.append({
             "topic": name, "score": round(score, 4), "sample_count": sample_count,
             "candidate_count": len(rows), "sample_confidence": confidence,
             "historical_views_per_day": pace, "competition_count": competition, "competition_share": competition_share,
             "observed_growth_per_day": growth, "growth_sample_count": len(changes),
             "performance_bonus": round(bonus, 4), "sources": rows,
+            "median_publication_age_days": round(age, 2) if age is not None else None,
+            "known_channel_sizes": len(channel_rates), "channel_size_signal": round(channel_signal, 4),
+            "production_feasibility": feasibility, "remaining_original_scripts": remaining,
         })
     broad = ranking.pop()
     broad["category_counts"] = dict(Counter(row.get("category_id", "unknown") for row in broad["sources"]))
@@ -202,6 +221,9 @@ def select_lessons(ranking, uploads):
         topic = topics.get(row["topic"])
         if topic is None:
             continue
+        sources = [source for source in row["sources"] if source.get("id")]
+        if not sources:
+            continue
         method_usage = Counter(
             (int(key.rsplit("-", 1)[-1]) - 1) % len(topic.methods)
             for key, entry in uploads.items()
@@ -214,16 +236,19 @@ def select_lessons(ranking, uploads):
                 continue
             # Use topic evidence to choose among our authored methods, without
             # passing third-party titles, scripts, or footage into production.
-            matches = [source for source in row["sources"] if method_matches(lesson["method"], source)]
+            matches = [source for source in sources if method_matches(lesson["method"], source)]
             matching_channels = {hit.get("channel_id") or hit.get("channel") for hit in matches}
             preference = min(3, len(matching_channels)) - 2 * method_usage[lesson["method_index"]]
             candidates.append((lesson, matches, preference))
         if candidates:
             lesson, matches, _ = max(candidates, key=lambda item: item[2])
-            lesson["research_basis"] = ("matched_method" if matches else
-                                        "matched_candidates" if row["sample_count"] else "editorial_fallback")
+            lesson["research_basis"] = "matched_method" if matches else "matched_candidates"
+            chosen = matches or sources
             lesson["matched_candidate_count"] = row["sample_count"]
-            lesson["matched_source_ids"] = [source["id"] for source in matches[:5]]
+            lesson["matched_source_ids"] = [source["id"] for source in chosen[:5]]
+            lesson["research_sources"] = [
+                {**source, "scope": "method_match" if matches else "topic_match"} for source in chosen[:5]
+            ]
             lesson["sample_confidence"] = row["sample_confidence"]
             lesson["competition_share"] = row["competition_share"]
             lessons.append(lesson)
@@ -264,7 +289,12 @@ def demo(output, live_research=False):
         write_json(output / "research.json", ranking)
         lessons = select_lessons(ranking, {})
     else:
-        lessons = [lesson_for(TOPICS[0], 0), lesson_for(next(topic for topic in TOPICS if topic.name == "Photography"), 0)]
+        lessons = [lesson_for(topic, 0) for topic in TOPICS if topic.name in DEMO_TOPICS]
+        for lesson in lessons:
+            lesson["research_basis"] = "editorial_reference"
+            lesson["research_sources"] = [
+                {"url": url, "scope": "editorial_background"} for url in lesson["reference_urls"]
+            ]
     receipts = []
     for lesson in lessons:
         video = produce(lesson, output)
@@ -433,7 +463,8 @@ def write_run_report(output, lines):
     lines.extend(["", "## 選題與品管", ""])
     reasons = {"matched_method": "候選樣本的多項概念與原創方法相符",
                "matched_candidates": "有相關題材樣本，採用原創教案",
-               "editorial_fallback": "缺少足夠研究依據，使用原創教案備案"}
+               "editorial_fallback": "缺少足夠研究依據，使用原創教案備案",
+               "editorial_reference": "離線示範，引用背景資料，未採集市場數字"}
     for path in sorted(output.glob("*/metadata.json")):
         lesson = read_json(path)
         basis = reasons.get(lesson.get("research_basis"), "離線原創示範")
@@ -442,6 +473,10 @@ def write_run_report(output, lines):
         quality = read_json(quality_file) if quality_file.exists() else {}
         verdict = "通過" if quality.get("passed") else "未通過或未完成"
         lines.append(f"- **{markdown_text(lesson['title'])}**｜{basis}｜品管：{verdict}")
+        for source in lesson.get("research_sources", []):
+            url = source.get("url")
+            if url and re.fullmatch(r"https://[A-Za-z0-9./_?=\-]+", url):
+                lines.append(f"  - 來源 {url}（{source['scope']}）")
         if confidence is not None:
             lines.append(f"  - 樣本信心 {confidence:.0%}，競爭比例 {lesson['competition_share']:.0%}")
         if quality.get("passed") and quality.get("checks"):

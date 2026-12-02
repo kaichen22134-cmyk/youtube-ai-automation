@@ -35,8 +35,8 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(get.call_args_list[0].args[1]["publishedAfter"], "2026-11-15T00:00:00Z")
 
     def test_feedback_and_thirty_days_without_repeating_lesson_ids(self):
-        evidence = {topic.name: [] for topic in TOPICS}
-        evidence["Focus"] = [{"views_per_day": 2000}]
+        evidence = {topic.name: [{"id": topic.name, "views_per_day": 30}] for topic in TOPICS}
+        evidence["Focus"] = [{"id": "focus-source", "views_per_day": 2000}]
         state = {"trial_id": "this-trial", "uploads": {"focus-01": {"topic": "Focus", "video_id": "abc", "day": "2026-11-20"}},
                  "metrics": {"2026-11-22": {"abc": {"viewCount": 120}}}}
         ranking = rank_topics(evidence, state)
@@ -107,7 +107,10 @@ class TrialTests(unittest.TestCase):
             ("shorts.youtube.own_channel", ("channel", "playlist")),
             ("shorts.youtube.reconcile", None),
             ("shorts.youtube.sync_statistics", {}),
-            ("shorts.youtube.discover", {topic.name: [] for topic in TOPICS}),
+            ("shorts.youtube.discover", {
+                topic.name: [{"id": topic.name, "views_per_day": 100, "views": 200,
+                              "observed_at": "2026-11-30T01:00:00+00:00"}] for topic in TOPICS
+            }),
         ):
             patcher = patch(target, return_value=value)
             patcher.start()

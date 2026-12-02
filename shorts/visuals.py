@@ -6,9 +6,20 @@ import textwrap
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .narratives import STORIES
+
 
 SIZE = (360, 640)
 PALETTES = {
+    "Animals": ("#0b2330", "#a3ecbf", "#365b68"),
+    "SciFi": ("#201c39", "#ffd48a", "#624c82"),
+    "Oddities": ("#282039", "#e2b2ff", "#61497b"),
+    "Humor": ("#32212b", "#ffb0a5", "#6c4759"),
+    "Technology": ("#132743", "#a8eeff", "#3d5e84"),
+    "Stories": ("#35232b", "#ffd0a4", "#78515d"),
+    "Psychology": ("#211e38", "#ff979d", "#54587a"),
+    "Everyday": ("#143134", "#a3e7dc", "#407775"),
+    "Science": ("#20253c", "#f2dc91", "#596182"),
     "Kitchen": ("#301b16", "#ffbb80", "#704638"),
     "Nature": ("#162b23", "#a5eb95", "#416452"),
     "Design": ("#261c35", "#ffaaec", "#59476e"),
@@ -27,10 +38,45 @@ def font(size):
     return ImageFont.truetype("DejaVuSans-Bold.ttf", size)
 
 
+def story_diagram(draw, topic, scene, p, accent, muted):
+    x = round(76 + 180 * (scene + p) / 4)
+    y = round(293 - 27 * math.sin(p * math.pi))
+    if topic == "Animals":
+        draw.arc((52, 242, 307, 451), 182, 358, fill=muted, width=18)
+        draw.line((39, 373, 321, 373), fill=muted, width=4)
+        draw.polygon(((x - 24, y - 6), (x, y), (x + 24, y - 6), (x + 11, y + 12),
+                      (x, y + 8), (x - 11, y + 12)), fill=accent)
+        if scene == 2:
+            radius = round(10 + 56 * p)
+            draw.arc((x - radius, y - radius, x + radius, y + radius), -45, 45, fill=accent, width=2)
+    elif topic == "SciFi":
+        light = round(106 + 96 * p) if scene < 2 else round(192 - 70 * p)
+        draw.polygon(((light, 236), (light + 28, 236), (240, 367), (154, 367)), fill=muted)
+        draw.rounded_rectangle((x - 19, y + 9, x + 19, y + 43), 8, fill=accent)
+        draw.line((221, 365, 221, 330), fill=accent, width=3)
+        draw.ellipse((208, 326, 231, 339), fill=accent if scene >= 2 else muted)
+    else:
+        draw.line((58, 359, 300, 359), fill=muted, width=3)
+        if topic in {"Technology", "Science"}:
+            for index in range(8):
+                left = 55 + index * 31
+                color = accent if (index + scene + round(p * 2)) % 3 else muted
+                draw.rectangle((left, y, left + 20, y + 29), fill=color)
+        elif topic in {"Stories", "Oddities"}:
+            draw.rounded_rectangle((120, 317, 269, 339), 8, fill=muted)
+            draw.polygon(((x, y - 27), (x + 23, y), (x, y + 22), (x - 23, y)), fill=accent)
+            draw.line((x, y + 22, 194, 351), fill=muted, width=2)
+        else:
+            draw.rounded_rectangle((117, 260, 242, 350), 12, outline=muted, width=4)
+            draw.ellipse((x - 14, y, x + 14, y + 28), fill=accent)
+
+
 def diagram(draw, topic, method, scene, p, accent, muted):
     # Convert the demonstration to a gentle ease-out across each scene.
     action = 1 - (1 - p) ** 3
-    if topic == "Focus" and method == 0:
+    if topic in STORIES:
+        story_diagram(draw, topic, scene, p, accent, muted)
+    elif topic == "Focus" and method == 0:
         shifts = (-20 * (1 - action), 83 * action, 83, 83)
         x = 149 + shifts[scene]
         draw.rounded_rectangle((94, 263, 268, 365), 10, fill=muted)
