@@ -21,6 +21,10 @@ python3 -m shorts.verify output/scifi-01/short.mp4
 python3 -m unittest discover -s tests -p render_regression.py -v
 ```
 
+## Windows 本機 ComfyUI 動態影片
+
+獨立的本機工具可匯入 API 格式工作流、接收既有分鏡、依序生成及合併，並保留可續跑的佇列與品管結果。安裝、工作流程對照、GitHub 取件及停止操作見[本機 ComfyUI 完整說明](local-comfyui/README.md)。
+
 ## 故事型企劃與本機 ComfyUI 介面
 
 這版保留舊教案的 ID，另加入動物、科幻、奇聞、趣味、科技、故事、心理、生活知識與科學類原創故事。素材為本專案繪製的示意圖。故事使用作者撰寫的英文開場、鋪陳、轉折和結尾，涉及虛構的內容會標示。候選影片只供評估題材和流量，腳本不使用候選的文字或影像。
@@ -28,7 +32,7 @@ python3 -m unittest discover -s tests -p render_regression.py -v
 - 維持原搜尋與影片明細預算，每次最多追加一次公開頻道統計查詢，最多查 50 個頻道。隱藏或取不到的訂閱數留空。排序使用發布新近程度、觀測成長、歷史日均、競爭比例、已知頻道規模及尚可製作的原創腳本數。實測與歷史估計分開記錄。
 - 正式研究及試營運要求至少一個真實、相關的 YouTube 候選。方法級相符時優先引用，次之為同題材證據，`matched_source_ids` 與 `research_sources` 標示層級。沒有足夠相關的候選或原創庫存時，該題材跳過，當天可能少於兩部。離線 `demo` 使用有出處的背景參考，無 YouTube 市場樣本 ID 或虛構觀看數。
 - 每支成功產出的影片會附 `storyboard.json`。四個鏡頭包含英文生成提示、負面提示、鏡頭運動、起始秒數、秒數、口白和逐段字幕。分鏡秒數依實際合成的時間軸計算，片尾包含留白時間。
-- `shorts.storyboard.LocalVideoRenderer` 定義未來本機接合的 `submit(shot, workflow_name=...)` 及 `status(prompt_id)`。接合時由本機 adapter 把欄位對映到已驗證的 Wan 2.2 5B 工作流節點，再呼叫本機 ComfyUI 的 `POST /prompt` 與 `GET /history/{prompt_id}`。預設合成目標為 1080×1920、24 fps，此為成品規格，本機生成參數由你已成功使用的工作流決定。RTX 5070 12 GB／RAM 32 GB 的生成耗用未在本階段量測。這次只輸出介面與 JSON，不呼叫 ComfyUI、不存放本機網址，也不改 GitHub Actions 的連線或排程設定。
+- `shorts.storyboard.LocalVideoRenderer` 定義未來本機接合的 `submit(shot, workflow_name=...)` 及 `status(prompt_id)`。接合時由本機 adapter 把欄位對映到已驗證的 Wan 2.2 5B 工作流節點，再呼叫本機 ComfyUI 的 `POST /prompt` 與 `GET /history/{prompt_id}`。預設合成目標為 1080×1920、24 fps，此為成品規格，本機生成參數由你已成功使用的工作流決定。RTX 5070 12 GB／RAM 32 GB 的生成耗用未在本階段量測。雲端只輸出介面與 JSON。在 Windows 執行本機工作器時才會呼叫 loopback 上的 ComfyUI，GitHub Actions 的連線和排程設定維持原樣。
 
 在本機驗收兩個不同故事，可使用：
 

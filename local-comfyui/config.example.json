@@ -1,0 +1,27 @@
+{
+  "base_url": "http://127.0.0.1:8188",
+  "workflow": "YouTube_Wan22_T2V.api.json",
+  "output_dir": "local-output",
+  "profile": "low",
+  "overrides": {},
+  "gpu_index": 0,
+  "poll_seconds": 3,
+  "timeout_seconds": 1200,
+  "thermal": {
+    "pause_c": 80,
+    "stop_c": 88,
+    "interrupt_dedicated_instance": false
+  },
+  "fields": {
+    "positive": {"title": "Shorts Positive", "input": "text"},
+    "negative": {"title": "Shorts Negative", "input": "text"},
+    "width": {"title": "Shorts Latent", "input": "width"},
+    "height": {"title": "Shorts Latent", "input": "height"},
+    "length": {"title": "Shorts Latent", "input": "length"},
+    "fps": {"title": "Shorts Video", "input": "fps"},
+    "steps": {"title": "Shorts Sampler", "input": "steps"},
+    "seed": {"title": "Shorts Sampler", "input": "seed"},
+    "filename_prefix": {"title": "Shorts Save", "input": "filename_prefix"}
+  },
+  "output_node": {"title": "Shorts Save"}
+}
